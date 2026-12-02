@@ -125,7 +125,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
     </div>
     <div class="flex items-center gap-2 mb-3 bg-white rounded-2xl shadow-sm px-3 py-2">
       <label for="rEssayMax" class="text-[11px] font-bold text-slate-500 whitespace-nowrap">SKOR MAKS ESSAY</label>
-      <input id="rEssayMax" type="number" min="0" inputmode="decimal" class="inp text-sm !w-20 !py-1.5 text-center">
+      <input id="rEssayMax" type="text" inputmode="decimal" class="inp text-sm !w-20 !py-1.5 text-center">
       <span id="rEssayHint" class="text-[11px] text-slate-400 leading-tight"></span>
     </div>
     <div id="rList"></div>
@@ -198,13 +198,21 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
     <div class="bg-white rounded-2xl shadow-sm p-4 space-y-3">
       <div><label class="text-xs font-bold text-slate-500">ID UJIAN</label><input id="kId" class="inp mt-1" placeholder="mis. PPKN-ASAT-2026"></div>
       <div><label class="text-xs font-bold text-slate-500">MATA PELAJARAN</label><input id="kMapel" class="inp mt-1" placeholder="mis. PPKn"></div>
-      <div class="grid grid-cols-2 gap-2"><div><label class="text-xs font-bold text-slate-500">BOBOT PG / SOAL</label><input id="kBPG" type="number" min="0" step="any" class="inp mt-1" value="1"></div><div><label class="text-xs font-bold text-slate-500">BOBOT B–S / SOAL</label><input id="kBBS" type="number" min="0" step="any" class="inp mt-1" value="1"></div></div>
+      <div class="grid grid-cols-3 gap-2">
+        <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT PG<br>/ soal</label><input id="kBPG" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
+        <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT PGK<br>/ jawaban benar</label><input id="kBPGK" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
+        <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT B–S<br>/ soal</label><input id="kBBS" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
+      </div>
+      <div class="rounded-xl bg-indigo-50 text-indigo-800 text-[11px] leading-relaxed p-3">
+        <b>Skor desimal:</b> boleh pakai titik atau koma (mis. <b>1,5</b>). Skor soal PG &amp; B–S = bobot jika benar. Skor PGK = bobot × jumlah jawaban benar yang dipilih.<br>
+        Contoh bobot PGK <b>1,5</b>, kunci <b>AC</b>: jawab AC = <b>3</b> · AB = <b>1,5</b> · BD = <b>0</b>.
+      </div>
       <div class="grid grid-cols-3 gap-2">
         <div><label class="text-[11px] font-bold text-slate-500">JUMLAH PG</label><input id="kNPG" type="number" min="0" max="20" inputmode="numeric" class="inp mt-1" value="20"></div>
         <div><label class="text-[11px] font-bold text-slate-500">JUMLAH PGK</label><input id="kNPGK" type="number" min="0" max="20" inputmode="numeric" class="inp mt-1" value="20"></div>
         <div><label class="text-[11px] font-bold text-slate-500">JUMLAH B–S</label><input id="kNBS" type="number" min="0" max="5" inputmode="numeric" class="inp mt-1" value="5"></div>
       </div>
-      <p class="text-[11px] text-slate-400">Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41. PGK: tiap jawaban benar = 1 poin (benar keduanya = 2).</p>
+      <p class="text-[11px] text-slate-400">Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41. Nilai akhir = total poin ÷ poin maksimal × 100.</p>
     </div>
     <div class="bg-white rounded-2xl shadow-sm p-4 mt-3 space-y-2">
       <div class="text-xs font-extrabold text-slate-600">ISI CEPAT (opsional)</div>
