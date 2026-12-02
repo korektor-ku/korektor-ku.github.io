@@ -14,6 +14,8 @@ const S = {
 const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg2', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend) };
 const icons = () => window.lucide && lucide.createIcons();
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isNaN(n) ? NaN : n };   // terima 1.5 maupun 1,5
+const posNum = (v, d = 1) => { const n = num(v); return n > 0 ? n : d };
 const exams = () => [...new Set(S.kunci.map(k => k.ID_Ujian))];
 
 function toast(msg, t = 'ok') {
@@ -250,9 +252,9 @@ function score(ans, ex) {
   const ks = S.kunci.filter(k => k.ID_Ujian === ex); if (!ks.length) return null;
   const r = { PG: 0, PGK: 0, BS: 0 }, det = {}; let max = 0;
   ks.forEach(k => {
-    const no = +k.Nomor_Soal, b = +k.Bobot || 1, a = (ans[no] && ans[no].sel) || [];
+    const no = +k.Nomor_Soal, b = num(k.Bobot) || 1, a = (ans[no] && ans[no].sel) || [];
     const key = String(k.Kunci).split(',').map(s => s.trim().toUpperCase()).filter(Boolean); let p = 0, mx = b;
-    if (k.Tipe_Soal === 'PGK') { p = a.filter(x => key.includes(x)).length; mx = key.length }   // PGK: tiap jawaban benar = 1 poin (benar keduanya = 2)
+    if (k.Tipe_Soal === 'PGK') { p = a.filter(x => key.includes(x)).length * b; mx = key.length * b }   // PGK: bobot = poin per jawaban benar (kunci AC, bobot 1,5: AC = 3, AB = 1,5)
     else p = (a.length === 1 && key.length === 1 && a[0] === key[0]) ? b : 0;
     max += mx; r[k.Tipe_Soal] = (r[k.Tipe_Soal] || 0) + p; det[no] = { j: a.join(','), k: key.join(','), s: +p.toFixed(2) };
   });
@@ -419,7 +421,7 @@ function renderRekap() {
   const em = $('#rEssayMax'), one = S.rExam !== '*';
   em.disabled = !one; em.value = one ? (S.essayMax[S.rExam] || 0) : '';
   $('#rEssayHint').textContent = one ? (S.essayMax[S.rExam] > 0 ? 'Essay ikut dihitung ke nilai akhir' : '0 = essay dicatat saja, tidak masuk nilai') : 'Pilih satu ujian untuk mengatur';
-  em.onchange = () => { S.essayMax[S.rExam] = Math.max(0, +em.value || 0); save(); renderRekap() };
+  em.onchange = () => { S.essayMax[S.rExam] = Math.max(0, num(em.value) || 0); save(); renderRekap() };
   const R = rekapRows(), n = R.length, avg = n ? R.reduce((s, r) => s + r.nilai, 0) / n : 0;
   $('#rStat').innerHTML = [['Siswa', n], ['Rata-rata', avg.toFixed(1)], ['Tertinggi', n ? Math.max(...R.map(r => r.nilai)).toFixed(1) : '–']]
     .map(([a, b]) => `<div class="bg-white rounded-2xl p-3 shadow-sm text-center"><div class="text-xs text-slate-500">${a}</div><div class="text-xl font-extrabold text-indigo-600">${b}</div></div>`).join('');
@@ -438,7 +440,7 @@ function renderRekap() {
       <td class="px-2 py-2 whitespace-nowrap">${esc(r.no)}</td><td class="px-2 py-2 whitespace-nowrap">${esc(r.kelas)}</td>
       <td class="px-2 py-2 text-center font-extrabold text-sm ${c}">${r.nilai.toFixed(1)}</td>
       <td class="px-2 py-2 text-center font-semibold text-indigo-600" title="Skor ${r.h.skor_pg}">${frac(r, 'PG')}</td><td class="px-2 py-2 text-center font-semibold text-violet-600" title="Skor ${r.h.skor_pgk}">${frac(r, 'PGK')}</td><td class="px-2 py-2 text-center font-semibold text-sky-600" title="Skor ${r.h.skor_bs}">${frac(r, 'BS')}</td>
-      <td class="px-1 py-1 text-center"><input type="number" inputmode="decimal" step="any" min="0" data-essay="${esc(key)}" value="${r.h.essay ?? ''}" placeholder="–" class="w-16 text-center border border-slate-200 rounded-lg py-1 font-bold focus:outline-none focus:border-indigo-500"></td>
+      <td class="px-1 py-1 text-center"><input type="text" inputmode="decimal" data-essay="${esc(key)}" value="${r.h.essay ?? ''}" placeholder="–" class="w-16 text-center border border-slate-200 rounded-lg py-1 font-bold focus:outline-none focus:border-indigo-500"></td>
       <td class="px-2 py-2 text-center"><span class="pill ${r.h.synced ? 'ok' : 'warn'}"><span>${r.h.synced ? 'Terkirim' : 'Antre'}</span></span></td>
       ${NU.map(n => { const a = r.ans[n - 1], s = r.st[n - 1]; return `<td class="px-0.5 py-1 text-center font-bold ${ST_CLS[s]}" title="No. ${n}">${s === 'na' ? '' : a ? esc(a.replace(/,/g, '')) : '-'}</td>` }).join('')}
       <td class="px-2 py-2"><button data-del="${esc(key)}" class="text-slate-400"><i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i></button></td></tr>`;
@@ -448,7 +450,7 @@ function renderRekap() {
 $('#rList').addEventListener('change', e => {   // input nilai essay manual
   const k = e.target.dataset && e.target.dataset.essay; if (!k) return;
   const h = S.hasil.find(x => x.id_ujian + '|' + x.nomor_peserta === k); if (!h) return;
-  const v = e.target.value.trim(); h.essay = v === '' ? null : Math.max(0, +v); h.synced = false; reconcile(h); save(); status(); renderRekap();
+  const v = e.target.value.trim(); h.essay = v === '' ? null : Math.max(0, num(v) || 0); h.synced = false; reconcile(h); save(); status(); renderRekap();
 });
 function mapelOf() {
   const ids = S.rExam && S.rExam !== '*' ? [S.rExam] : [...new Set(S.hasil.map(h => h.id_ujian))];
@@ -520,7 +522,8 @@ function openEd(id) {
   S.ed = { isNew: !id, k };
   $('#kId').value = id || ''; $('#kId').disabled = !!id; $('#kMapel').value = rows[0] ? rows[0].Mata_Pelajaran : '';
   const bp = rows.find(r => r.Tipe_Soal === 'PG'), bb = rows.find(r => r.Tipe_Soal === 'BS');
-  $('#kBPG').value = bp ? +bp.Bobot : 1; $('#kBBS').value = bb ? +bb.Bobot : 1;
+  const bk = rows.find(r => r.Tipe_Soal === 'PGK');
+  $('#kBPG').value = bp ? posNum(bp.Bobot) : 1; $('#kBPGK').value = bk ? posNum(bk.Bobot) : 1; $('#kBBS').value = bb ? posNum(bb.Bobot) : 1;
   const mx = (t, off) => Math.max(0, ...rows.filter(r => r.Tipe_Soal === t).map(r => +r.Nomor_Soal - off));
   $('#kNPG').value = id ? mx('PG', 0) : 20; $('#kNPGK').value = id ? mx('PGK', 20) : 20; $('#kNBS').value = id ? mx('BS', 40) : 5;
   ['#kqPG', '#kqPGK', '#kqBS'].forEach(i => $(i).value = '');
@@ -559,8 +562,8 @@ $('#kSave').onclick = () => {
   const use = ALL.filter(n => edIn(n, N)); if (!use.length) return toast('Isi jumlah soal minimal satu bagian', 'warn');
   const miss = use.filter(n => !(S.ed.k[n] && S.ed.k[n].length));
   if (miss.length) return toast('Kunci belum lengkap: no. ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ` (+${miss.length - 8})` : ''), 'warn');
-  const bpg = +$('#kBPG').value || 1, bbs = +$('#kBBS').value || 1;
-  const rows = use.map(n => { const t = tp(n); return { ID_Ujian: id, Mata_Pelajaran: mapel, Nomor_Soal: String(n), Tipe_Soal: t, Kunci: S.ed.k[n].join(','), Bobot: String(t === 'PG' ? bpg : t === 'BS' ? bbs : 1) } });
+  const bpg = posNum($('#kBPG').value), bpgk = posNum($('#kBPGK').value), bbs = posNum($('#kBBS').value);
+  const rows = use.map(n => { const t = tp(n); return { ID_Ujian: id, Mata_Pelajaran: mapel, Nomor_Soal: String(n), Tipe_Soal: t, Kunci: S.ed.k[n].join(','), Bobot: String(t === 'PG' ? bpg : t === 'BS' ? bbs : bpgk) } });
   S.kunci = S.kunci.filter(k => k.ID_Ujian !== id).concat(rows); S.exam = id; S.kPend[id] = 'save'; save();
   $('#kEd').classList.add('translate-y-full'); fillExam(); renderKunci(); toast(`Kunci disimpan (${use.length} soal)`); pushKunci();
 };
