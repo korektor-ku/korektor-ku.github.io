@@ -353,12 +353,20 @@ function renderKunci() {
   fillExam();
   const ks = S.kunci.filter(k => k.ID_Ujian === S.exam).sort((a, b) => a.Nomor_Soal - b.Nomor_Soal);
   const col = { PG: 'bg-indigo-50 text-indigo-700', PGK: 'bg-violet-50 text-violet-700', BS: 'bg-sky-50 text-sky-700' };
-  $('#kInfo').textContent = ks.length ? `${ks[0].Mata_Pelajaran} · ${ks.length} soal${S.kPend[S.exam] ? ' · menunggu sinkron' : ''}` : 'Belum ada kunci. Tekan "+ Ujian Baru" untuk membuat, atau muat dari server di Pengaturan.';
+  $('#kInfo').textContent = ks.length ? `${ks[0].Mata_Pelajaran} · ${ks.length} soal (PG ${ks.filter(k => k.Tipe_Soal === 'PG').length} · PGK ${ks.filter(k => k.Tipe_Soal === 'PGK').length} · B–S ${ks.filter(k => k.Tipe_Soal === 'BS').length})${S.kPend[S.exam] ? ' · menunggu sinkron' : ''}` : 'Belum ada kunci. Tekan "+ Ujian Baru" untuk membuat, atau muat dari server di Pengaturan.';
   $('#kEdit').disabled = $('#kDel').disabled = !S.exam;
   $('#kGrid').innerHTML = ks.map(k => `<div class="rounded-xl py-2 text-center ${col[k.Tipe_Soal] || ''}"><div class="text-[10px] opacity-60">${esc(k.Nomor_Soal)}</div><div class="font-bold text-sm">${esc(k.Kunci)}</div></div>`).join('');
 }
 /* ===== Rekap: tabel, Excel, PDF ===== */
-const tp = n => n <= 20 ? 'PG' : n <= 40 ? 'PGK' : 'BS', TOT = { PG: 20, PGK: 20, BS: 5 };
+const tp = n => n <= 20 ? 'PG' : n <= 40 ? 'PGK' : 'BS';
+const ALL = Array.from({ length: 45 }, (_, i) => i + 1);
+// Nomor soal yang punya kunci pada ujian itu (ujian boleh lebih sedikit dari kapasitas LJK)
+function numsOf(ex) {
+  const s = new Set(S.kunci.filter(k => k.ID_Ujian === ex).map(k => +k.Nomor_Soal).filter(n => n >= 1 && n <= 45));
+  return s.size ? [...s].sort((a, b) => a - b) : ALL;
+}
+function totOf(ex) { const t = { PG: 0, PGK: 0, BS: 0 }; numsOf(ex).forEach(n => t[tp(n)]++); return t }
+const frac = (r, t) => r.tot[t] ? `${r.ok[t].length}/${r.tot[t]}` : '–';
 const norm = s => String(s || '').split(',').map(t => t.trim()).filter(Boolean).sort().join(',');
 // Hitung ulang skor dari rincian jawaban + nilai essay (aturan PGK terbaru, skor maks essay). true bila ada yang berubah.
 function reconcile(h) {
@@ -372,8 +380,9 @@ function reconcile(h) {
   return ch;
 }
 function analyze(h) {
-  const d = h.detail || {}, ans = [], st = [], ok = { PG: [], PGK: [], BS: [] }, part = [];
+  const d = h.detail || {}, act = new Set(numsOf(h.id_ujian)), ans = [], st = [], ok = { PG: [], PGK: [], BS: [] }, part = [];
   for (let n = 1; n <= 45; n++) {
+    if (!act.has(n)) { ans.push(''); st.push('na'); continue }   // nomor di luar soal ujian ini
     const x = d[n] || { j: '', k: '' }, j = x.j || '', J = norm(j).split(',').filter(Boolean), K = norm(x.k).split(',').filter(Boolean);
     let s = 'kosong';
     if (j) {
@@ -382,20 +391,24 @@ function analyze(h) {
     }
     ans.push(j); st.push(s); if (s === 'benar') ok[tp(n)].push(n); if (s === 'sebagian') part.push(n);
   }
-  return { h, nama: h.nama_siswa || '(tanpa nama)', no: String(h.nomor_peserta), kelas: h.kelas || '', nilai: h.total_nilai, ujian: h.id_ujian, ans, st, ok, part };
+  return { h, nama: h.nama_siswa || '(tanpa nama)', no: String(h.nomor_peserta), kelas: h.kelas || '', nilai: h.total_nilai, ujian: h.id_ujian, ans, st, ok, part, tot: totOf(h.id_ujian) };
 }
 function rekapRows() {
   const ex = S.rExam || '*';
   return S.hasil.filter(h => ex === '*' || h.id_ujian === ex).map(analyze)
     .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
 }
-function kunciRow() {   // kunci (array 45) bila rekap menampilkan satu ujian saja
+function viewNums(R) {   // nomor yang ditampilkan = gabungan nomor berkunci dari ujian pada tabel
+  const s = new Set(); [...new Set(R.map(r => r.ujian))].forEach(e => numsOf(e).forEach(n => s.add(n)));
+  return [...s].sort((a, b) => a - b);
+}
+function kunciRow() {   // kunci (array 45, indeks n-1) bila rekap menampilkan satu ujian saja
   let ex = S.rExam; if (!ex || ex === '*') { const e = exams(); ex = e.length === 1 ? e[0] : ''; if (!ex || !S.hasil.every(h => h.id_ujian === ex)) return null }
   const k = Array(45).fill('');
   S.kunci.filter(x => x.ID_Ujian === ex).forEach(x => { const n = +x.Nomor_Soal; if (n >= 1 && n <= 45) k[n - 1] = String(x.Kunci) });
   return k.some(Boolean) ? k : null;
 }
-const ST_CLS = { benar: 'bg-emerald-50 text-emerald-700', salah: 'bg-rose-50 text-rose-600', sebagian: 'bg-amber-50 text-amber-600', kosong: 'text-slate-300' };
+const ST_CLS = { benar: 'bg-emerald-50 text-emerald-700', salah: 'bg-rose-50 text-rose-600', sebagian: 'bg-amber-50 text-amber-600', kosong: 'text-slate-300', na: 'bg-slate-50' };
 function renderRekap() {
   if (S.hasil.map(reconcile).some(Boolean)) { save(); status() }
   const sc = $('#rList').firstElementChild ? $('#rList').firstElementChild.scrollLeft : 0;
@@ -411,23 +424,23 @@ function renderRekap() {
   $('#rStat').innerHTML = [['Siswa', n], ['Rata-rata', avg.toFixed(1)], ['Tertinggi', n ? Math.max(...R.map(r => r.nilai)).toFixed(1) : '–']]
     .map(([a, b]) => `<div class="bg-white rounded-2xl p-3 shadow-sm text-center"><div class="text-xs text-slate-500">${a}</div><div class="text-xl font-extrabold text-indigo-600">${b}</div></div>`).join('');
   if (!n) { $('#rList').innerHTML = '<p class="text-center text-slate-400 py-10">Belum ada hasil koreksi.</p>'; return icons() }
-  const th = 'px-2 py-2 font-bold text-slate-500 whitespace-nowrap bg-slate-50', ks = kunciRow();
-  const nums = Array.from({ length: 45 }, (_, i) => `<th class="px-1 py-2 font-bold text-center w-7 min-w-[28px] bg-slate-50 ${i < 20 ? 'text-indigo-500' : i < 40 ? 'text-violet-500' : 'text-sky-500'}">${i + 1}</th>`).join('');
+  const th = 'px-2 py-2 font-bold text-slate-500 whitespace-nowrap bg-slate-50', ks = kunciRow(), NU = viewNums(R);
+  const nums = NU.map(n => `<th class="px-1 py-2 font-bold text-center w-7 min-w-[28px] bg-slate-50 ${n <= 20 ? 'text-indigo-500' : n <= 40 ? 'text-violet-500' : 'text-sky-500'}">${n}</th>`).join('');
   const keyRow = ks ? `<tr class="bg-indigo-50"><td class="px-2 py-2"></td><td class="px-2 py-2 font-extrabold text-indigo-700 sticky left-0 bg-indigo-50 z-10">KUNCI</td><td colspan="8" class="px-2 py-2 text-[10px] text-indigo-400">Kunci jawaban</td>
-    ${ks.map(k => `<td class="px-0.5 py-1 text-center font-extrabold bg-indigo-100 text-indigo-700">${k ? esc(k.replace(/,/g, '')) : '-'}</td>`).join('')}<td></td></tr>` : '';
+    ${NU.map(n => `<td class="px-0.5 py-1 text-center font-extrabold bg-indigo-100 text-indigo-700">${ks[n - 1] ? esc(ks[n - 1].replace(/,/g, '')) : '-'}</td>`).join('')}<td></td></tr>` : '';
   $('#rList').innerHTML = `<div class="overflow-x-auto rounded-2xl bg-white shadow-sm"><table class="text-xs border-collapse w-max min-w-full">
     <thead><tr><th class="${th} text-left">No</th><th class="${th} text-left sticky left-0 z-10">Nama</th><th class="${th} text-left">No. Peserta</th><th class="${th} text-left">Kelas</th><th class="${th} text-center">Nilai</th>
     <th class="${th} text-center">PG</th><th class="${th} text-center">PGK</th><th class="${th} text-center">BS</th><th class="${th} text-center">Essay</th><th class="${th} text-center">Status</th>${nums}<th class="${th}"></th></tr></thead>
     <tbody>${keyRow}${R.map((r, i) => {
-      const c = r.nilai >= 75 ? 'text-emerald-600' : r.nilai >= 50 ? 'text-amber-500' : 'text-rose-500', cnt = t => `${r.ok[t].length}/${TOT[t]}`, key = `${r.ujian}|${r.no}`;
+      const c = r.nilai >= 75 ? 'text-emerald-600' : r.nilai >= 50 ? 'text-amber-500' : 'text-rose-500', key = `${r.ujian}|${r.no}`;
       return `<tr class="border-t border-slate-100"><td class="px-2 py-2 text-slate-400">${i + 1}</td>
       <td class="px-2 py-2 font-bold whitespace-nowrap sticky left-0 bg-white z-10 max-w-[150px] truncate">${esc(r.nama)}</td>
       <td class="px-2 py-2 whitespace-nowrap">${esc(r.no)}</td><td class="px-2 py-2 whitespace-nowrap">${esc(r.kelas)}</td>
       <td class="px-2 py-2 text-center font-extrabold text-sm ${c}">${r.nilai.toFixed(1)}</td>
-      <td class="px-2 py-2 text-center font-semibold text-indigo-600" title="Skor ${r.h.skor_pg}">${cnt('PG')}</td><td class="px-2 py-2 text-center font-semibold text-violet-600" title="Skor ${r.h.skor_pgk}">${cnt('PGK')}</td><td class="px-2 py-2 text-center font-semibold text-sky-600" title="Skor ${r.h.skor_bs}">${cnt('BS')}</td>
+      <td class="px-2 py-2 text-center font-semibold text-indigo-600" title="Skor ${r.h.skor_pg}">${frac(r, 'PG')}</td><td class="px-2 py-2 text-center font-semibold text-violet-600" title="Skor ${r.h.skor_pgk}">${frac(r, 'PGK')}</td><td class="px-2 py-2 text-center font-semibold text-sky-600" title="Skor ${r.h.skor_bs}">${frac(r, 'BS')}</td>
       <td class="px-1 py-1 text-center"><input type="number" inputmode="decimal" step="any" min="0" data-essay="${esc(key)}" value="${r.h.essay ?? ''}" placeholder="–" class="w-16 text-center border border-slate-200 rounded-lg py-1 font-bold focus:outline-none focus:border-indigo-500"></td>
       <td class="px-2 py-2 text-center"><span class="pill ${r.h.synced ? 'ok' : 'warn'}"><span>${r.h.synced ? 'Terkirim' : 'Antre'}</span></span></td>
-      ${r.ans.map((a, k) => `<td class="px-0.5 py-1 text-center font-bold ${ST_CLS[r.st[k]]}" title="No. ${k + 1}">${a ? esc(a.replace(/,/g, '')) : '-'}</td>`).join('')}
+      ${NU.map(n => { const a = r.ans[n - 1], s = r.st[n - 1]; return `<td class="px-0.5 py-1 text-center font-bold ${ST_CLS[s]}" title="No. ${n}">${s === 'na' ? '' : a ? esc(a.replace(/,/g, '')) : '-'}</td>` }).join('')}
       <td class="px-2 py-2"><button data-del="${esc(key)}" class="text-slate-400"><i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i></button></td></tr>`;
     }).join('')}</tbody></table></div>`;
   $('#rList').firstElementChild.scrollLeft = sc; icons();
@@ -441,21 +454,21 @@ function mapelOf() {
   const ids = S.rExam && S.rExam !== '*' ? [S.rExam] : [...new Set(S.hasil.map(h => h.id_ujian))];
   return [...new Set(S.kunci.filter(k => ids.includes(k.ID_Ujian)).map(k => k.Mata_Pelajaran))].join(', ') || '-';
 }
-const STT = { benar: 'Benar', salah: 'Salah', sebagian: 'Sebagian', kosong: 'Kosong' };
+const STT = { benar: 'Benar', salah: 'Salah', sebagian: 'Sebagian', kosong: 'Kosong', na: '' };
 function fname(ext) { return `Rekap_${(S.rExam && S.rExam !== '*' ? S.rExam : 'Semua')}_${new Date().toISOString().slice(0, 10)}.${ext}`.replace(/[^\w.\-]+/g, '_') }
 function exportXlsx() {
   if (!window.XLSX) return toast('Pustaka Excel belum termuat — buka sekali saat online', 'warn');
   const R = rekapRows(); if (!R.length) return toast('Belum ada data untuk diunduh', 'warn');
-  const nums = Array.from({ length: 45 }, (_, i) => i + 1), ks = kunciRow();
+  const nums = viewNums(R), ks = kunciRow();
   const pre = [['REKAP NILAI'], ['Ujian', S.rExam && S.rExam !== '*' ? S.rExam : 'Semua ujian'], ['Mata Pelajaran', mapelOf()], ['Guru', S.guru.trim() || '-'], ['Tanggal cetak', new Date().toLocaleDateString('id-ID')], []];
   const head = ['No', 'Nama', 'No. Peserta', 'Kelas', 'ID Ujian', 'Nilai', 'Benar PG', 'Benar PGK', 'Benar BS', 'Skor PG', 'Skor PGK', 'Skor BS', 'Nilai Essay', 'No. Benar PG', 'No. Benar PGK', 'No. Benar BS', 'Sebagian (PGK)'];
   const s1 = [...pre, [...head, ...nums.map(n => 'J' + n)]];
-  if (ks) s1.push(['', 'KUNCI', ...Array(head.length - 2).fill(''), ...ks]);   // kunci tepat di atas baris siswa
-  R.forEach((r, i) => s1.push([i + 1, r.nama, r.no, r.kelas, r.ujian, +r.nilai.toFixed(2), `${r.ok.PG.length}/${TOT.PG}`, `${r.ok.PGK.length}/${TOT.PGK}`, `${r.ok.BS.length}/${TOT.BS}`,
-    r.h.skor_pg, r.h.skor_pgk, r.h.skor_bs, r.h.essay == null ? '' : +r.h.essay, r.ok.PG.join(', '), r.ok.PGK.join(', '), r.ok.BS.join(', '), r.part.join(', '), ...r.ans]));
+  if (ks) s1.push(['', 'KUNCI', ...Array(head.length - 2).fill(''), ...nums.map(n => ks[n - 1])]);   // kunci tepat di atas baris siswa
+  R.forEach((r, i) => s1.push([i + 1, r.nama, r.no, r.kelas, r.ujian, +r.nilai.toFixed(2), frac(r, 'PG'), frac(r, 'PGK'), frac(r, 'BS'),
+    r.h.skor_pg, r.h.skor_pgk, r.h.skor_bs, r.h.essay == null ? '' : +r.h.essay, r.ok.PG.join(', '), r.ok.PGK.join(', '), r.ok.BS.join(', '), r.part.join(', '), ...nums.map(n => r.ans[n - 1])]));
   const s2 = [...pre, ['No', 'Nama', 'No. Peserta', 'Kelas', ...nums.map(n => 'No. ' + n)]];
-  if (ks) s2.push(['', 'KUNCI', '', '', ...ks]);
-  R.forEach((r, i) => s2.push([i + 1, r.nama, r.no, r.kelas, ...r.st.map(s => STT[s])]));
+  if (ks) s2.push(['', 'KUNCI', '', '', ...nums.map(n => ks[n - 1])]);
+  R.forEach((r, i) => s2.push([i + 1, r.nama, r.no, r.kelas, ...nums.map(n => STT[r.st[n - 1]])]));
   const wb = XLSX.utils.book_new(), w1 = XLSX.utils.aoa_to_sheet(s1), w2 = XLSX.utils.aoa_to_sheet(s2);
   w1['!cols'] = [{ wch: 4 }, { wch: 26 }, { wch: 12 }, { wch: 8 }, { wch: 16 }, { wch: 8 }, { wch: 9 }, { wch: 10 }, { wch: 9 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 11 }, { wch: 28 }, { wch: 28 }, { wch: 14 }, { wch: 14 }, ...nums.map(() => ({ wch: 6 }))];
   w2['!cols'] = [{ wch: 4 }, { wch: 26 }, { wch: 12 }, { wch: 8 }, ...nums.map(() => ({ wch: 9 }))];
@@ -474,19 +487,20 @@ function exportPdf() {
   doc.autoTable({
     startY: 25, theme: 'grid', styles: { fontSize: 8, cellPadding: 1.6 }, headStyles: { fillColor: [79, 70, 229] },
     head: [['No', 'Nama', 'No. Peserta', 'Kelas', 'Nilai', 'Benar PG', 'Benar PGK', 'Benar BS', 'Essay', 'Sebagian PGK']],
-    body: R.map((r, i) => [i + 1, r.nama, r.no, r.kelas, r.nilai.toFixed(1), `${r.ok.PG.length}/${TOT.PG}`, `${r.ok.PGK.length}/${TOT.PGK}`, `${r.ok.BS.length}/${TOT.BS}`, r.h.essay == null ? '-' : r.h.essay, r.part.length]),
+    body: R.map((r, i) => [i + 1, r.nama, r.no, r.kelas, r.nilai.toFixed(1), frac(r, 'PG'), frac(r, 'PGK'), frac(r, 'BS'), r.h.essay == null ? '-' : r.h.essay, r.part.length]),
     columnStyles: { 0: { cellWidth: 10 }, 4: { fontStyle: 'bold', halign: 'center' }, 5: { halign: 'center' }, 6: { halign: 'center' }, 7: { halign: 'center' }, 8: { halign: 'center' }, 9: { halign: 'center' } }
   });
   // Halaman keterangan jawaban per nomor: baris KUNCI paling atas, lalu siswa (hijau benar, merah salah, kuning sebagian)
-  const ks = kunciRow(), rows = [...(ks ? [{ st: null, cells: ['KUNCI', ...ks.map(k => k.replace(/,/g, ''))] }] : []),
-    ...R.map(r => ({ st: r.st, cells: [r.nama, ...r.ans.map(a => a ? a.replace(/,/g, '') : '-')] }))];
+  const nums = viewNums(R), N = nums.length, ks = kunciRow(), fs = N > 30 ? 5 : N > 20 ? 6 : 7;
+  const rows = [...(ks ? [{ st: null, cells: ['KUNCI', ...nums.map(n => ks[n - 1].replace(/,/g, ''))] }] : []),
+    ...R.map(r => ({ st: nums.map(n => r.st[n - 1]), cells: [r.nama, ...nums.map(n => r.st[n - 1] === 'na' ? '' : r.ans[n - 1] ? r.ans[n - 1].replace(/,/g, '') : '-')] }))];
   doc.addPage(); doc.setFontSize(12); doc.setTextColor(0); doc.text('Keterangan Jawaban per Nomor', 6, 10);
-  doc.setFontSize(7); doc.setTextColor(100); doc.text('Hijau = benar, merah = salah, kuning = sebagian (PGK), - = kosong. No. 1-20 PG, 21-40 PGK, 41-45 Benar-Salah.', 6, 14);
-  const cs = { 0: { halign: 'left', cellWidth: 30 } }; for (let i = 1; i <= 45; i++) cs[i] = { cellWidth: 5.5 };
-  const COL = { benar: [209, 250, 229], salah: [254, 226, 226], sebagian: [254, 243, 199], kosong: [241, 245, 249] };
+  doc.setFontSize(7); doc.setTextColor(100); doc.text('Hijau = benar, merah = salah, kuning = sebagian (PGK), - = kosong. No. 1-20 PG, 21-40 PGK, 41-45 Benar-Salah (sesuai LJK).', 6, 14);
+  const cs = { 0: { halign: 'left', cellWidth: 30 } }; for (let i = 1; i <= N; i++) cs[i] = { cellWidth: Math.min(9, 255 / N) };
+  const COL = { benar: [209, 250, 229], salah: [254, 226, 226], sebagian: [254, 243, 199], kosong: [241, 245, 249], na: [255, 255, 255] };
   doc.autoTable({
-    startY: 17, theme: 'grid', margin: { left: 6, right: 6 }, styles: { fontSize: 5, cellPadding: 0.5, halign: 'center', overflow: 'hidden' }, columnStyles: cs,
-    headStyles: { fillColor: [79, 70, 229], fontSize: 5 }, head: [['Nama', ...Array.from({ length: 45 }, (_, i) => String(i + 1))]], body: rows.map(r => r.cells),
+    startY: 17, theme: 'grid', margin: { left: 6, right: 6 }, styles: { fontSize: fs, cellPadding: 0.5, halign: 'center', overflow: 'hidden' }, columnStyles: cs,
+    headStyles: { fillColor: [79, 70, 229], fontSize: fs }, head: [['Nama', ...nums.map(String)]], body: rows.map(r => r.cells),
     didParseCell: d => { if (d.section === 'body' && d.column.index > 0) { const r = rows[d.row.index]; if (r.st) d.cell.styles.fillColor = COL[r.st[d.column.index - 1]]; else { d.cell.styles.fillColor = [224, 231, 255]; d.cell.styles.fontStyle = 'bold' } } }
   });
   doc.save(fname('pdf')); toast('File PDF diunduh');
@@ -498,6 +512,8 @@ $('#rList').onclick = e => {
 };
 /* ===== Editor kunci jawaban (input langsung dari web) ===== */
 const EDL = n => n > 40 ? ['B', 'S'] : ['A', 'B', 'C', 'D'];
+const edN = () => { const c = (id, mx) => Math.max(0, Math.min(mx, Math.floor(+$(id).value) || 0)); return { PG: c('#kNPG', 20), PGK: c('#kNPGK', 20), BS: c('#kNBS', 5) } };
+const edIn = (n, N) => n <= 20 ? n <= N.PG : n <= 40 ? n - 20 <= N.PGK : n - 40 <= N.BS;   // nomor ikut ujian ini?
 function openEd(id) {
   const rows = id ? S.kunci.filter(k => k.ID_Ujian === id) : [], k = {};
   rows.forEach(r => { k[+r.Nomor_Soal] = String(r.Kunci).split(',').map(s => s.trim().toUpperCase()).filter(Boolean) });
@@ -505,46 +521,48 @@ function openEd(id) {
   $('#kId').value = id || ''; $('#kId').disabled = !!id; $('#kMapel').value = rows[0] ? rows[0].Mata_Pelajaran : '';
   const bp = rows.find(r => r.Tipe_Soal === 'PG'), bb = rows.find(r => r.Tipe_Soal === 'BS');
   $('#kBPG').value = bp ? +bp.Bobot : 1; $('#kBBS').value = bb ? +bb.Bobot : 1;
+  const mx = (t, off) => Math.max(0, ...rows.filter(r => r.Tipe_Soal === t).map(r => +r.Nomor_Soal - off));
+  $('#kNPG').value = id ? mx('PG', 0) : 20; $('#kNPGK').value = id ? mx('PGK', 20) : 20; $('#kNBS').value = id ? mx('BS', 40) : 5;
   ['#kqPG', '#kqPGK', '#kqBS'].forEach(i => $(i).value = '');
   $('#kEdT').textContent = id ? 'Ubah Kunci Jawaban' : 'Ujian Baru';
   renderEd(); $('#kEd').classList.remove('translate-y-full'); icons();
 }
 function renderEd() {
-  const sec = (t, c, txt) => `<div class="text-xs font-extrabold ${c} mt-4 mb-1">${t} <span class="font-medium text-slate-400">${txt}</span></div>`;
+  const N = edN(), sec = (t, c, txt) => `<div class="text-xs font-extrabold ${c} mt-4 mb-1">${t} <span class="font-medium text-slate-400">${txt}</span></div>`;
   let h = '';
   for (let n = 1; n <= 45; n++) {
-    if (n === 1) h += sec('PILIHAN GANDA 1–20', 'text-indigo-600', '· pilih 1 jawaban');
-    if (n === 21) h += sec('PG KOMPLEKS 21–40', 'text-violet-600', '· pilih semua jawaban benar (biasanya 2)');
-    if (n === 41) h += sec('BENAR–SALAH 41–45', 'text-sky-600', '· B atau S');
+    if (!edIn(n, N)) continue;
+    if (n === 1) h += sec(`PILIHAN GANDA 1–${N.PG}`, 'text-indigo-600', '· pilih 1 jawaban');
+    if (n === 21) h += sec(`PG KOMPLEKS 21–${20 + N.PGK}`, 'text-violet-600', '· pilih semua jawaban benar (biasanya 2)');
+    if (n === 41) h += sec(`BENAR–SALAH 41–${40 + N.BS}`, 'text-sky-600', '· B atau S');
     h += `<div class="flex items-center gap-2 mb-1.5"><span class="w-7 text-xs font-bold text-slate-400 text-right">${n}</span>${EDL(n).map(l => `<button type="button" data-k="${n}" data-l="${l}" class="kb ${S.ed.k[n] && S.ed.k[n].includes(l) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   }
-  $('#kRows').innerHTML = h;
+  $('#kRows').innerHTML = h || '<p class="text-center text-slate-400 py-6 text-sm">Isi jumlah soal minimal satu bagian.</p>';
 }
+['#kNPG', '#kNPGK', '#kNBS'].forEach(i => $(i).oninput = renderEd);
 $('#kRows').onclick = e => {
   const b = e.target.closest('.kb'); if (!b) return;
   const n = +b.dataset.k, l = b.dataset.l, cur = S.ed.k[n] || [], i = cur.indexOf(l);
   if (n > 20 && n <= 40) { i >= 0 ? cur.splice(i, 1) : cur.push(l); cur.sort(); S.ed.k[n] = cur; b.classList.toggle('on', i < 0) }   // PGK: boleh >1
   else { S.ed.k[n] = i >= 0 ? [] : [l]; b.parentElement.querySelectorAll('.kb').forEach(x => x.classList.toggle('on', x === b && i < 0)) }
 };
-$('#kqGo').onclick = () => {   // isi cepat: PG "ABCD...", PGK "AC BD AB ..." (pisah spasi), B/S "BSBBS"
-  const pg = $('#kqPG').value.toUpperCase().match(/[A-D]/g) || [], bs = $('#kqBS').value.toUpperCase().match(/[BS]/g) || [];
-  const pk = $('#kqPGK').value.toUpperCase().split(/[\s;]+/).map(g => [...new Set(g.match(/[A-D]/g) || [])].sort()).filter(g => g.length);
-  pg.slice(0, 20).forEach((l, i) => S.ed.k[i + 1] = [l]); pk.slice(0, 20).forEach((g, i) => S.ed.k[21 + i] = g); bs.slice(0, 5).forEach((l, i) => S.ed.k[41 + i] = [l]);
-  renderEd(); toast(`Terisi: ${Math.min(pg.length, 20)} PG, ${Math.min(pk.length, 20)} PGK, ${Math.min(bs.length, 5)} B/S`, 'info');
+$('#kqGo').onclick = () => {   // isi cepat: PG "ABCD...", PGK "AC BD AB ..." (pisah spasi), B/S "BSBBS" — sesuai jumlah soal
+  const N = edN(), pg = ($('#kqPG').value.toUpperCase().match(/[A-D]/g) || []).slice(0, N.PG), bs = ($('#kqBS').value.toUpperCase().match(/[BS]/g) || []).slice(0, N.BS);
+  const pk = $('#kqPGK').value.toUpperCase().split(/[\s;]+/).map(g => [...new Set(g.match(/[A-D]/g) || [])].sort()).filter(g => g.length).slice(0, N.PGK);
+  pg.forEach((l, i) => S.ed.k[i + 1] = [l]); pk.forEach((g, i) => S.ed.k[21 + i] = g); bs.forEach((l, i) => S.ed.k[41 + i] = [l]);
+  renderEd(); toast(`Terisi: ${pg.length} PG, ${pk.length} PGK, ${bs.length} B/S`, 'info');
 };
 $('#kSave').onclick = () => {
-  const id = $('#kId').value.trim(), mapel = $('#kMapel').value.trim();
+  const id = $('#kId').value.trim(), mapel = $('#kMapel').value.trim(), N = edN();
   if (!id || !mapel) return toast('Isi ID Ujian dan Mata Pelajaran', 'warn');
   if (S.ed.isNew && exams().includes(id)) return toast('ID Ujian sudah ada — pilih ujiannya lalu tekan Ubah Kunci', 'warn');
-  const miss = []; for (let n = 1; n <= 45; n++) if (!(S.ed.k[n] && S.ed.k[n].length)) miss.push(n);
+  const use = ALL.filter(n => edIn(n, N)); if (!use.length) return toast('Isi jumlah soal minimal satu bagian', 'warn');
+  const miss = use.filter(n => !(S.ed.k[n] && S.ed.k[n].length));
   if (miss.length) return toast('Kunci belum lengkap: no. ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ` (+${miss.length - 8})` : ''), 'warn');
   const bpg = +$('#kBPG').value || 1, bbs = +$('#kBBS').value || 1;
-  const rows = Array.from({ length: 45 }, (_, i) => {
-    const n = i + 1, t = n <= 20 ? 'PG' : n <= 40 ? 'PGK' : 'BS';
-    return { ID_Ujian: id, Mata_Pelajaran: mapel, Nomor_Soal: String(n), Tipe_Soal: t, Kunci: S.ed.k[n].join(','), Bobot: String(t === 'PG' ? bpg : t === 'BS' ? bbs : 1) };
-  });
+  const rows = use.map(n => { const t = tp(n); return { ID_Ujian: id, Mata_Pelajaran: mapel, Nomor_Soal: String(n), Tipe_Soal: t, Kunci: S.ed.k[n].join(','), Bobot: String(t === 'PG' ? bpg : t === 'BS' ? bbs : 1) } });
   S.kunci = S.kunci.filter(k => k.ID_Ujian !== id).concat(rows); S.exam = id; S.kPend[id] = 'save'; save();
-  $('#kEd').classList.add('translate-y-full'); fillExam(); renderKunci(); toast('Kunci disimpan'); pushKunci();
+  $('#kEd').classList.add('translate-y-full'); fillExam(); renderKunci(); toast(`Kunci disimpan (${use.length} soal)`); pushKunci();
 };
 $('#kClose').onclick = () => $('#kEd').classList.add('translate-y-full');
 $('#kNew').onclick = () => openEd(''); $('#kEdit').onclick = () => S.exam && openEd(S.exam);
