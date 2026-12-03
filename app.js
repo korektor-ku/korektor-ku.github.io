@@ -356,10 +356,10 @@ const TPLS = {
       .concat([{ first: 41, n: 5, W: BW, H: BH, m: 2, kind: 'BS', geo: GEO.bs, cls: 'col-span-2 w-1/2 mx-auto' }])
   },
   asas: {
-    id: 'asas', short: 'ASAS', label: 'ASAS SMPN 2 Kragan (40 PG + 5 BS + Uraian)', n: 4, orient: true, uraian: true, maxPG: 40, maxPGK: 0, maxBS: 5,
-    type: n => n <= 40 ? 'PG' : 'BS',
-    names: ['PG 1–15', 'PG 16–30', 'PG 31–40', 'B/S 41–45'],
-    legend: 'No. 1-40 PG, 41-45 Benar-Salah (sesuai LJK ASAS)',
+    id: 'asas', short: 'ASAS', label: 'ASAS SMPN 2 Kragan (20 PG + 20 PGK + 5 BS + Uraian)', n: 4, orient: true, uraian: true, maxPG: 20, maxPGK: 20, maxBS: 5,
+    type: n => n <= 20 ? 'PG' : n <= 40 ? 'PGK' : 'BS',
+    names: ['PG 1–15', 'PG 16–20 · PGK 21–30', 'PGK 31–40', 'B/S 41–45'],
+    legend: 'No. 1-20 PG, 21-40 PGK, 41-45 Benar-Salah (sesuai LJK ASAS)',
     hint: 'Foto seluruh LJK dari atas (posisi tertidur dikoreksi otomatis). Pastikan 3 tabel Pilihan Ganda dan tabel Benar/Salah terlihat jelas, lalu ambil foto atau unggah.',
     guide: null,
     defQ: [[[0.115, 0.249], [0.329, 0.249], [0.328, 0.526], [0.116, 0.526]], [[0.369, 0.249], [0.579, 0.249], [0.578, 0.525], [0.370, 0.525]],
@@ -406,7 +406,8 @@ function readTable(o, sp, T, ans, act) {
       else rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
     }
     const no = sp.first + r - 1;
-    ans[no] = act.has(no) ? classify(rt, sp.kind, T.id) : { sel: [], doubt: false, rt, type: sp.kind, L: bs ? ['B', 'S'] : ['A', 'B', 'C', 'D'], off: true };   // tanpa kunci: tidak dipindai
+    const ty = bs ? 'BS' : T.type(no);   // tabel ASAS no. 16–30 memuat PG (16–20) & PGK (21–30)
+    ans[no] = act.has(no) ? classify(rt, ty, T.id) : { sel: [], doubt: false, rt, type: ty, L: bs ? ['B', 'S'] : ['A', 'B', 'C', 'D'], off: true };   // tanpa kunci: tidak dipindai
   }
   b.delete(); th.delete();
 }
@@ -418,7 +419,7 @@ function classify(rt, type, tplId) {
       const i = rt[0] >= rt[1] ? 0 : 1; if (rt[i] >= c.bsMin2 / 100) sel = [L[i]];
     } else {               // <15% kosong, 18-48% silang valid (ambil 1 tertinggi), >50% coretan ralat diabaikan
       const mn = c.vmin2 / 100, mx = c.vmax2 / 100;
-      sel = rt.map((r, i) => r >= mn && r <= mx ? i : -1).filter(i => i >= 0).sort((a, b) => rt[b] - rt[a]).slice(0, 1).map(i => L[i]);
+      sel = rt.map((r, i) => r >= mn && r <= mx ? i : -1).filter(i => i >= 0).sort((a, b) => rt[b] - rt[a]).slice(0, type === 'PG' ? 1 : 2).map(i => L[i]).sort();   // PG 1 jawaban, PGK maks. 2
     }
     return { sel, doubt: false, rt, type, L };
   }
@@ -505,7 +506,7 @@ function recalc() {
   if (r && T.uraian && em > 0) tot = (r.PG + r.PGK + r.BS + es) / (r.max + em) * 100;   // sama dengan reconcile() di rekap
   S.cur.total = tot;
   $('#sc').textContent = r ? tot.toFixed(1) : '–';
-  $('#scd').textContent = r ? (T.uraian ? `PG ${r.PG} · B/S ${r.BS} · Uraian ${es}` : `PG ${r.PG} · PGK ${r.PGK} · B/S ${r.BS}`) : 'Kunci ujian belum dimuat';
+  $('#scd').textContent = r ? `PG ${r.PG} · PGK ${r.PGK} · B/S ${r.BS}` + (T.uraian ? ` · Uraian ${es}` : '') : 'Kunci ujian belum dimuat';
   if (T.uraian) $('#essayHint').textContent = em > 0 ? (essayRaw() > em ? `Melebihi maks ${em} — dihitung ${em}.` : `Maks ${em} — ikut dihitung ke nilai akhir.`) : 'Skor maks uraian belum diatur: skor dicatat saja (belum masuk nilai). Atur di Rekap → Skor Maks Essay.';
   const on = Object.values(S.cur.ans).filter(a => !a.off);
   $('#dbt').textContent = `${on.filter(a => a.sel.length).length}/${on.length} soal terisi`;
@@ -656,8 +657,8 @@ function fillExam() {
   });
   fillTpl();
 }
-/* Template per ujian: pilihan guru (tersimpan di perangkat) atau disimpulkan dari kunci (PGK ada -> ASAT; PG di atas no. 20 -> ASAS) */
-const kunciTpl = ex => { const ks = S.kunci.filter(k => k.ID_Ujian === ex); if (ks.some(k => k.Tipe_Soal === 'PGK')) return 'asat'; if (ks.some(k => k.Tipe_Soal === 'PG' && +k.Nomor_Soal > 20)) return 'asas'; return null };
+/* Template per ujian: pilihan guru, tersimpan di perangkat (bawaan ASAT) */
+const kunciTpl = () => null;   // ASAT & ASAS berjenis soal sama (1-20 PG, 21-40 PGK, 41-45 B/S): template murni pilihan guru
 const tplOf = ex => (ex && TPLS[S.tplMap[ex]] ? S.tplMap[ex] : ex && kunciTpl(ex)) || 'asat';
 function typeFn(ex) {   // jenis soal per nomor: dari Tipe_Soal kunci, cadangan aturan template
   const m = new Map(S.kunci.filter(k => k.ID_Ujian === ex).map(k => [+k.Nomor_Soal, k.Tipe_Soal])), T = TPLS[tplOf(ex)];
@@ -855,19 +856,18 @@ $('#rList').onclick = e => {
 const EDL = n => n > 40 ? ['B', 'S'] : ['A', 'B', 'C', 'D'];
 const TL = () => TPLS[(S.ed && S.ed.tpl) || S.tpl];
 const edN = () => { const T = TL(), c = (id, mx) => Math.max(0, Math.min(mx, Math.floor(+$(id).value) || 0)); return { PG: c('#kNPG', T.maxPG), PGK: c('#kNPGK', T.maxPGK), BS: c('#kNBS', T.maxBS) } };
-const edIn = (n, N) => TL().id === 'asas' ? (n <= 40 ? n <= N.PG : n - 40 <= N.BS) : n <= 20 ? n <= N.PG : n <= 40 ? n - 20 <= N.PGK : n - 40 <= N.BS;
+const edIn = (n, N) => n <= 20 ? n <= N.PG : n <= 40 ? n - 20 <= N.PGK : n - 40 <= N.BS;
 function edUI() {   // sesuaikan editor dengan template (ASAS tidak punya PG Kompleks)
-  const T = TL(), asas = T.id === 'asas';
+  const T = TL(), asas = false;   // ASAT & ASAS sama-sama punya PGK
   $('#kTpl').value = T.id; $('#kTpl').disabled = !S.ed.isNew;
   ['#kBPGKw', '#kNPGKw', '#kqPGK'].forEach(s => $(s).classList.toggle('hidden', asas));
   ['#kBw', '#kNw'].forEach(s => { $(s).classList.toggle('grid-cols-2', asas); $(s).classList.toggle('grid-cols-3', !asas) });
   $('#kNPG').max = T.maxPG; $('#kNPGK').max = T.maxPGK; $('#kNBS').max = T.maxBS;
-  $('#kqPG').placeholder = asas ? 'PG 1–40: ABCDABCD… (sebanyak jumlah PG)' : 'PG 1–20: ABCDABCD… (20 huruf)';
-  $('#kNote').textContent = asas ? 'Maks. PG 40 dan B–S 5 (kapasitas LJK ASAS). PG mulai no. 1, B–S mulai no. 41. Uraian Singkat dinilai manual saat verifikasi scan. Nilai akhir = total poin ÷ poin maksimal × 100.' : 'Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41. Nilai akhir = total poin ÷ poin maksimal × 100.';
+  $('#kqPG').placeholder = 'PG 1–20: ABCDABCD… (20 huruf)';
+  $('#kNote').textContent = 'Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41.'+(T.uraian ? ' Uraian Singkat dinilai manual saat verifikasi scan.' : '')+' Nilai akhir = total poin ÷ poin maksimal × 100.';
 }
 $('#kTpl').onchange = () => {   // hanya ujian baru yang boleh ganti template
-  if (!S.ed || !S.ed.isNew) return; S.ed.tpl = $('#kTpl').value; S.ed.k = {}; const asas = S.ed.tpl === 'asas';
-  $('#kNPG').value = asas ? 40 : 20; $('#kNPGK').value = asas ? 0 : 20; $('#kNBS').value = 5; edUI(); renderEd();
+  if (!S.ed || !S.ed.isNew) return; S.ed.tpl = $('#kTpl').value; S.ed.k = {}; $('#kNPG').value = 20; $('#kNPGK').value = 20; $('#kNBS').value = 5; edUI(); renderEd();
 };   // nomor ikut ujian ini?
 function openEd(id) {
   const rows = id ? S.kunci.filter(k => k.ID_Ujian === id) : [], k = {};
@@ -889,7 +889,7 @@ function renderEd() {
   for (let n = 1; n <= 45; n++) {
     if (!edIn(n, N)) continue;
     if (n === 1) h += sec(`PILIHAN GANDA 1–${N.PG}`, 'text-indigo-600', '· pilih 1 jawaban');
-    if (n === 21 && TL().id === 'asat') h += sec(`PG KOMPLEKS 21–${20 + N.PGK}`, 'text-violet-600', '· pilih semua jawaban benar (biasanya 2)');
+    if (n === 21) h += sec(`PG KOMPLEKS 21–${20 + N.PGK}`, 'text-violet-600', '· pilih semua jawaban benar (biasanya 2)');
     if (n === 41) h += sec(`BENAR–SALAH 41–${40 + N.BS}`, 'text-sky-600', '· B atau S');
     h += `<div class="flex items-center gap-2 mb-1.5"><span class="w-7 text-xs font-bold text-slate-400 text-right">${n}</span>${EDL(n).map(l => `<button type="button" data-k="${n}" data-l="${l}" class="kb ${S.ed.k[n] && S.ed.k[n].includes(l) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   }
