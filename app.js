@@ -6,12 +6,12 @@ const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch
 /* >>> PASTE URL WEB APP (hasil deploy Apps Script, berakhiran /exec) DI SINI <<< */
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbwBcPE3HXwiBnRm-NsfmTENyOZG5Z9uCQDdfio_ZiGohApO81lZ14xdk9v9VuAdYkbg-Q/exec';
 const HAS_URL = /^https:\/\/script\.google\.com\/.+\/exec$/.test(GAS_URL.trim());
-const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 4, C: 20, Cbs: 10, Cd: 8 };   // hasil kalibrasi pada foto LJK contoh
+const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 14, C: 20, Cbs: 10, Cd: 8 };   // hasil kalibrasi pada foto LJK contoh
 const S = {
   url: HAS_URL ? GAS_URL.trim() : LSg('ljk_url', ''), siswa: LSg('ljk_siswa', []), kunci: LSg('ljk_kunci', []), hasil: LSg('ljk_hasil', []),
-  cfg: { ...DEF, ...LSg('ljk_cfg2', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), hDel: LSg('ljk_hdel', []), lastPull: '', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
+  cfg: { ...DEF, ...LSg('ljk_cfg3', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), guide: LSg('ljk_guide', true), hDel: LSg('ljk_hdel', []), lastPull: '', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
 };
-const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg2', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend); LSs('ljk_hdel', S.hDel) };
+const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg3', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend); LSs('ljk_hdel', S.hDel) };
 const icons = () => window.lucide && lucide.createIcons();
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isNaN(n) ? NaN : n };   // terima 1.5 maupun 1,5
@@ -79,7 +79,7 @@ $('#btnTorch').onclick = async () => {
 };
 $('#zoom').oninput = e => { camTrack && camTrack.applyConstraints({ advanced: [{ zoom: +e.target.value }] }).catch(() => { }) };
 $('#camBox').addEventListener('click', async e => {   // ketuk layar = fokus di titik itu
-  if (!camTrack || e.target.closest('#btnTorch,#zoom')) return;
+  if (!camTrack || e.target.closest('#btnTorch,#zoom,#btnGuide')) return;
   const box = $('#camBox'), r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, ring = $('#fring');
   ring.style.left = (x - 32) + 'px'; ring.style.top = (y - 32) + 'px'; ring.classList.remove('hidden', 'fpulse'); void ring.offsetWidth; ring.classList.add('fpulse');
   clearTimeout(ring._t); ring._t = setTimeout(() => ring.classList.add('hidden'), 1300);
@@ -105,8 +105,12 @@ $('#btnCap').onclick = async () => {
   if (camTrack && window.ImageCapture) {   // foto resolusi penuh (lebih tajam untuk OMR); gagal -> ambil dari frame video
     try { const blob = await Promise.race([new ImageCapture(camTrack).takePhoto(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))]); c = await blobToCanvas(blob) } catch (e) { c = null }
   }
-  if (!c) { c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0) }
-  run(c);
+  const fromVideo = () => { const f = document.createElement('canvas'); f.width = v.videoWidth; f.height = v.videoHeight; f.getContext('2d').drawImage(v, 0, 0); return f };
+  if (S.guide) {   // WYSIWYG: foto dipakai bila rasionya sama dengan preview, lalu dipotong sesuai area yang terlihat
+    if (!c || Math.abs(c.width / c.height - v.videoWidth / v.videoHeight) > 0.02) c = fromVideo();
+    c = cropView(c);
+  } else if (!c) c = fromVideo();
+  run(c, S.guide);
 };
 $('#file').onchange = e => {
   const f = e.target.files[0]; if (!f) return;
@@ -121,12 +125,68 @@ $('#file').onchange = e => {
 
 /* ===== Mesin OMR ===== */
 const TW = 300, TH = 660, BW = 300, BH = 360;   // ukuran hasil warp (tabel PG: 11 baris x 60px; B/S: 6 baris x 60px)
-function run(src) {
+/* ===== Titik panduan: sudut tabel [KiriAtas, KananAtas, KananBawah, KiriBawah] sebagai pecahan bingkai kamera (3:4), dari LJK contoh ===== */
+const GUIDE = [[[163, 476], [315, 476], [315, 799], [163, 799]], [[325, 472], [479, 472], [479, 798], [325, 798]], [[488, 467], [645, 467], [645, 795], [488, 795]],
+  [[652, 462], [814, 462], [814, 793], [652, 793]], [[164, 871], [432, 871], [432, 1082], [164, 1082]]].map(t => t.map(([x, y]) => [x / 960, y / 1280]));
+const GUIDE_R = 0.055;   // radius pencarian di sekitar tiap titik (pecahan lebar gambar)
+function detectGuided(src) {   // cari sudut tabel yang sebenarnya HANYA di dalam radius tiap titik panduan
+  const m = cv.imread(src), g0 = new cv.Mat(), g = new cv.Mat(), b = new cv.Mat(), bin = new cv.Mat(), hl = new cv.Mat(), vl = new cv.Mat(), grid = new cv.Mat(), closed = new cv.Mat();
+  cv.cvtColor(m, g0, cv.COLOR_RGBA2GRAY);
+  const W = 1280, sc = W / g0.cols, H = Math.round(g0.rows * sc), R = GUIDE_R * W;
+  cv.resize(g0, g, new cv.Size(W, H), 0, 0, cv.INTER_AREA); cv.GaussianBlur(g, b, new cv.Size(3, 3), 0);
+  cv.adaptiveThreshold(b, bin, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, Math.round(W * 0.043) | 1, S.cfg.Cd);
+  const kh = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(Math.floor(W * 0.015), 1)), kv = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(1, Math.floor(H * 0.008)));
+  cv.morphologyEx(bin, hl, cv.MORPH_OPEN, kh); cv.morphologyEx(bin, vl, cv.MORPH_OPEN, kv); cv.bitwise_or(hl, vl, grid);
+  const ks = Math.max(5, Math.round(W * 0.0085)) | 1, ker = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(ks, ks));
+  cv.morphologyEx(grid, closed, cv.MORPH_CLOSE, ker);
+  const SCORE = [p => -(p.x + p.y), p => p.x - p.y, p => p.x + p.y, p => p.y - p.x];   // sudut terjauh ke arah KA, KN, KB, KiB
+  const quads = []; let ok = true;
+  for (const t of GUIDE) {
+    const P = t.map(([x, y]) => ({ x: x * W, y: y * H })), xs = P.map(p => p.x), ys = P.map(p => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs) - R * 1.2)), x1 = Math.min(W, Math.ceil(Math.max(...xs) + R * 1.2));
+    const y0 = Math.max(0, Math.floor(Math.min(...ys) - R * 1.2)), y1 = Math.min(H, Math.ceil(Math.max(...ys) + R * 1.2));
+    const roi = closed.roi(new cv.Rect(x0, y0, x1 - x0, y1 - y0)), rc = roi.clone(), cs = new cv.MatVector(), hh = new cv.Mat();
+    cv.findContours(rc, cs, hh, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    const qa = (P[1].x - P[0].x) * (P[3].y - P[0].y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    let best = null;
+    for (let i = 0; i < cs.size(); i++) {   // kontur tabel = yang terdekat dengan pusat titik-titik
+      const c = cs.get(i); let keep = false;
+      if (cv.contourArea(c) >= 0.3 * qa) { const r = cv.boundingRect(c), d = Math.hypot(x0 + r.x + r.width / 2 - cx, y0 + r.y + r.height / 2 - cy); if (!best || d < best.d) { if (best) best.c.delete(); best = { d, c }; keep = true } }
+      if (!keep) c.delete();
+    }
+    let q = null;
+    if (best) {
+      const hull = new cv.Mat(); cv.convexHull(best.c, hull);
+      const pts = []; for (let j = 0; j < hull.rows; j++) pts.push({ x: hull.data32S[j * 2] + x0, y: hull.data32S[j * 2 + 1] + y0 });
+      q = P.map((D, k) => { let bp = null; pts.forEach(p => { if (Math.hypot(p.x - D.x, p.y - D.y) <= R && (!bp || SCORE[k](p) > SCORE[k](bp))) bp = p }); return bp });
+      hull.delete(); best.c.delete(); if (q.some(p => !p)) q = null;
+    }
+    roi.delete(); rc.delete(); cs.delete(); hh.delete();
+    if (!q) { ok = false; break }
+    quads.push(q.map(p => [p.x / sc, p.y / sc]));
+  }
+  [m, g0, g, b, bin, hl, vl, grid, closed, kh, kv, ker].forEach(x => x.delete());
+  return ok ? quads : null;
+}
+function cropView(c) {   // potong ke area yang terlihat di preview (3:4, tengah) agar posisi titik panduan = posisi di gambar
+  const a = 0.75, w = c.width, h = c.height; let cw = w, ch = h;
+  if (w / h > a) cw = Math.round(h * a); else ch = Math.round(w / a);
+  const s = Math.min(1, 1800 / Math.max(cw, ch)), o = document.createElement('canvas'); o.width = Math.round(cw * s); o.height = Math.round(ch * s);
+  o.getContext('2d').drawImage(c, Math.round((w - cw) / 2), Math.round((h - ch) / 2), cw, ch, 0, 0, o.width, o.height); return o;
+}
+function drawGuide() {
+  const svg = $('#guide'); svg.style.display = S.guide ? '' : 'none';
+  svg.innerHTML = GUIDE.map(t => `<polygon points="${t.map(([x, y]) => `${x * 960},${y * 1280}`).join(' ')}" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="2" stroke-dasharray="10 8"/>`).join('')
+    + GUIDE.flat().map(([x, y]) => `<circle cx="${x * 960}" cy="${y * 1280}" r="9" fill="#fff" stroke="#4F46E5" stroke-width="3"/>`).join('');
+  $('#btnGuide').classList.toggle('!bg-indigo-500', S.guide);
+}
+$('#btnGuide').onclick = () => { S.guide = !S.guide; LSs('ljk_guide', S.guide); drawGuide(); toast(S.guide ? 'Titik panduan aktif — cocokkan dengan sudut tabel' : 'Titik panduan dimatikan', 'info') };
+function run(src, guided) {
   if (!S.cv) return toast('OpenCV masih dimuat, tunggu sebentar…', 'warn');
   $('#busy').classList.remove('hidden');
   setTimeout(() => {
     try {
-      const q = detect(src);
+      const q = (guided && detectGuided(src)) || detect(src);   // titik panduan dulu, lalu deteksi otomatis, lalu manual
       if (q) finish(src, q); else { toast('Kelima tabel tidak terdeteksi — atur sudut manual', 'warn'); manual(src) }
     } catch (e) { console.error(e); toast('Gagal memproses: ' + e.message, 'err') }
     $('#busy').classList.add('hidden');
@@ -210,6 +270,18 @@ function cell(t, r, c) {   // r, c mulai dari 1 (di luar header & kolom No) -> p
   const g = t === 4 ? GEO.bs : GEO.pg, cw = (1 - g.no) / (t === 4 ? 2 : 4);
   return { x: g.no + (c - 1) * cw, y: g.hdr + (r - 1) * g.row, w: cw, h: g.row };
 }
+// Kepekatan tinta pada cincin (r 10–18 px) di sekeliling PUSAT HURUF (titik berat tinta di tengah sel) — tahan geser beberapa piksel
+function ringInk(th, cx, cy) {
+  const w = th.cols, h = th.rows, d = th.data, X = Math.round(cx), Y = Math.round(cy);
+  let n = 0, sx = 0, sy = 0;
+  for (let y = Math.max(0, Y - 14); y <= Math.min(h - 1, Y + 14); y++) for (let x = Math.max(0, X - 12); x <= Math.min(w - 1, X + 12); x++) if (d[y * w + x]) { n++; sx += x; sy += y }
+  if (n < 4) return 0;
+  const mx = sx / n, my = sy / n; let tot = 0, ink = 0;
+  for (let y = Math.max(0, Math.floor(my) - 18); y <= Math.min(h - 1, Math.ceil(my) + 18); y++) for (let x = Math.max(0, Math.floor(mx) - 18); x <= Math.min(w - 1, Math.ceil(mx) + 18); x++) {
+    const r = Math.hypot(x - mx, y - my); if (r >= 10 && r <= 18) { tot++; if (d[y * w + x]) ink++ }
+  }
+  return tot ? ink / tot : 0;
+}
 function readTable(o, t, ans, act) {
   const bs = t === 4, w = o.cols, h = o.rows, b = new cv.Mat(), th = new cv.Mat();
   cv.GaussianBlur(o, b, new cv.Size(3, 3), 0);
@@ -223,10 +295,8 @@ function readTable(o, t, ans, act) {
     const rt = [];
     for (let c = 1; c <= m; c++) {
       const q = cell(t, r, c);
-      if (bs) {   // lingkaran bolpoin melingkari huruf: ukur pita di kiri & kanan huruf (huruf cetak sendiri tidak ikut terhitung)
-        const cx = (q.x + q.w / 2) * w, cy = (q.y + q.h / 2) * h, a = 0.027 * w, bb = 0.053 * w, dy = 0.025 * h;
-        rt.push((ratio(cx - bb, cy - dy, bb - a, 2 * dy) + ratio(cx + a, cy - dy, bb - a, 2 * dy)) / 2);
-      } else rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
+      if (bs) rt.push(ringInk(th, (q.x + q.w / 2) * w, (q.y + q.h / 2) * h));   // lingkaran bolpoin di sekeliling huruf
+      else rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
     }
     const no = bs ? 40 + r : t * 10 + r, ty = bs ? 'BS' : t < 2 ? 'PG' : 'PGK';
     ans[no] = act.has(no) ? classify(rt, ty) : { sel: [], doubt: false, rt, type: ty, L: bs ? ['B', 'S'] : ['A', 'B', 'C', 'D'], off: true };   // tanpa kunci: tidak dipindai
@@ -672,5 +742,5 @@ async function sync(silent) {
 window.addEventListener('online', () => { status(); sync(true) }); window.addEventListener('offline', status);
 const iv = setInterval(() => { if (window.cv && cv.Mat) { S.cv = true; status(); clearInterval(iv) } }, 400);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
-fillExam(); status(); tab('scan');
+drawGuide(); fillExam(); status(); tab('scan');
 if (S.url && navigator.onLine) pull(true);   // pertama kali dibuka: otomatis muat siswa & kunci
