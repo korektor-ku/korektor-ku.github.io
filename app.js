@@ -875,10 +875,10 @@ function openEd(id) {
   S.ed = { isNew: !id, k, tpl: id ? tplOf(id) : S.tpl }; edUI();
   $('#kId').value = id || ''; $('#kId').disabled = !!id; $('#kMapel').value = rows[0] ? rows[0].Mata_Pelajaran : '';
   const bp = rows.find(r => r.Tipe_Soal === 'PG'), bb = rows.find(r => r.Tipe_Soal === 'BS');
-  const bk = rows.find(r => r.Tipe_Soal === 'PGK');
+  const bk = rows.find(r => r.Tipe_Soal === 'PGK') || rows.find(r => +r.Nomor_Soal >= 21 && +r.Nomor_Soal <= 40);
   $('#kBPG').value = bp ? posNum(bp.Bobot) : 1; $('#kBPGK').value = bk ? posNum(bk.Bobot) : 1; $('#kBBS').value = bb ? posNum(bb.Bobot) : 1;
-  const mx = (t, off) => Math.max(0, ...rows.filter(r => r.Tipe_Soal === t).map(r => +r.Nomor_Soal - off));
-  $('#kNPG').value = id ? mx('PG', 0) : TL().maxPG; $('#kNPGK').value = id ? mx('PGK', 20) : TL().maxPGK; $('#kNBS').value = id ? mx('BS', 40) : 5;
+  const nm = r => +r.Nomor_Soal, mx = (lo, hi, off) => Math.max(0, ...rows.filter(r => nm(r) >= lo && nm(r) <= hi).map(r => nm(r) - off));   // jumlah soal dihitung dari NOMOR (kunci lama bisa bertipe PG untuk no. 21-40)
+  $('#kNPG').value = id ? mx(1, 20, 0) : TL().maxPG; $('#kNPGK').value = id ? mx(21, 40, 20) : TL().maxPGK; $('#kNBS').value = id ? mx(41, 45, 40) : 5;
   ['#kqPG', '#kqPGK', '#kqBS'].forEach(i => $(i).value = '');
   $('#kEdT').textContent = id ? 'Ubah Kunci Jawaban' : 'Ujian Baru';
   renderEd(); $('#kEd').classList.remove('translate-y-full'); icons();
