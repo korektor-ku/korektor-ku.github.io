@@ -9,7 +9,7 @@ const HAS_URL = /^https:\/\/script\.google\.com\/.+\/exec$/.test(GAS_URL.trim())
 const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 4, C: 20, Cbs: 10, Cd: 8 };   // hasil kalibrasi pada foto LJK contoh
 const S = {
   url: HAS_URL ? GAS_URL.trim() : LSg('ljk_url', ''), siswa: LSg('ljk_siswa', []), kunci: LSg('ljk_kunci', []), hasil: LSg('ljk_hasil', []),
-  cfg: { ...DEF, ...LSg('ljk_cfg2', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
+  cfg: { ...DEF, ...LSg('ljk_cfg2', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
 };
 const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg2', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend) };
 const icons = () => window.lucide && lucide.createIcons();
@@ -190,14 +190,14 @@ function detect(src) {
 }
 function finish(src, quads) {
   const m = cv.imread(src), g = new cv.Mat(); cv.cvtColor(m, g, cv.COLOR_RGBA2GRAY); m.delete();
-  const ans = {}, bases = [];
+  const ans = {}, bases = [], act = new Set(numsOf(S.exam));   // hanya nomor yang punya kunci pada ujian aktif
   quads.forEach((q, t) => {
     const bs = t === 4, w = bs ? BW : TW, h = bs ? BH : TH;
     const f = cv.matFromArray(4, 1, cv.CV_32FC2, q.flat()), d = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
     const M = cv.getPerspectiveTransform(f, d), o = new cv.Mat();
     cv.warpPerspective(g, o, M, new cv.Size(w, h), cv.INTER_LINEAR, cv.BORDER_REPLICATE);
     const cvs = document.createElement('canvas'); cv.imshow(cvs, o); bases.push(cvs);
-    readTable(o, t, ans);
+    readTable(o, t, ans, act);
     [f, d, M, o].forEach(x => x.delete());
   });
   g.delete();
@@ -210,7 +210,7 @@ function cell(t, r, c) {   // r, c mulai dari 1 (di luar header & kolom No) -> p
   const g = t === 4 ? GEO.bs : GEO.pg, cw = (1 - g.no) / (t === 4 ? 2 : 4);
   return { x: g.no + (c - 1) * cw, y: g.hdr + (r - 1) * g.row, w: cw, h: g.row };
 }
-function readTable(o, t, ans) {
+function readTable(o, t, ans, act) {
   const bs = t === 4, w = o.cols, h = o.rows, b = new cv.Mat(), th = new cv.Mat();
   cv.GaussianBlur(o, b, new cv.Size(3, 3), 0);
   cv.adaptiveThreshold(b, th, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 41, bs ? S.cfg.Cbs : S.cfg.C);
@@ -228,23 +228,21 @@ function readTable(o, t, ans) {
         rt.push((ratio(cx - bb, cy - dy, bb - a, 2 * dy) + ratio(cx + a, cy - dy, bb - a, 2 * dy)) / 2);
       } else rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
     }
-    ans[bs ? 40 + r : t * 10 + r] = classify(rt, bs ? 'BS' : t < 2 ? 'PG' : 'PGK');
+    const no = bs ? 40 + r : t * 10 + r, ty = bs ? 'BS' : t < 2 ? 'PG' : 'PGK';
+    ans[no] = act.has(no) ? classify(rt, ty) : { sel: [], doubt: false, rt, type: ty, L: bs ? ['B', 'S'] : ['A', 'B', 'C', 'D'], off: true };   // tanpa kunci: tidak dipindai
   }
   b.delete(); th.delete();
 }
 function classify(rt, type) {
-  const L = type === 'BS' ? ['B', 'S'] : ['A', 'B', 'C', 'D'], c = S.cfg, mn = c.vmin / 100, mx = c.vmax / 100, cn = c.cancel / 100;
-  let sel = [], doubt = false;
-  if (type === 'BS') {                       // lingkaran pada B atau S
-    const i = rt[0] >= rt[1] ? 0 : 1, m = rt[i], o = rt[1 - i], bm = c.bsMin / 100;
-    if (m >= bm) { sel = [L[i]]; if (o >= bm) doubt = true }   // kedua huruf ada tanda -> ragu
-  } else {
-    const v = rt.map((r, i) => r >= mn && r <= mx ? i : -1).filter(i => i >= 0);   // silang valid 18–48%
-    if (type === 'PG' && v.length > 1) { v.sort((a, b) => rt[b] - rt[a]); sel = [L[v[0]]]; doubt = true }
-    else sel = v.map(i => L[i]);
-    if (rt.some(r => r > cn)) doubt = true;  // >50% = coretan ralat (diabaikan, ditandai kuning)
+  const L = type === 'BS' ? ['B', 'S'] : ['A', 'B', 'C', 'D'], c = S.cfg, mn = c.vmin / 100, mx = c.vmax / 100;
+  let sel = [];
+  if (type === 'BS') {   // lingkaran bolpoin: ambil huruf yang punya tanda
+    const i = rt[0] >= rt[1] ? 0 : 1; if (rt[i] >= c.bsMin / 100) sel = [L[i]];
+  } else {               // silang valid 17–48% (>48% = coretan ralat, diabaikan); PG maks. 1 jawaban, PGK maks. 2 (yang terpekat)
+    const v = rt.map((r, i) => r >= mn && r <= mx ? i : -1).filter(i => i >= 0).sort((a, b) => rt[b] - rt[a]);
+    sel = v.slice(0, type === 'PG' ? 1 : 2).map(i => L[i]).sort();
   }
-  return { sel, doubt, rt, type, L };
+  return { sel, doubt: false, rt, type, L };
 }
 
 /* ===== Skor ===== */
@@ -278,14 +276,13 @@ function renderTables() {
 }
 function draw(t) {
   const c = S.cur['c' + t], x = c.getContext('2d'), bs = t === 4, n = bs ? 5 : 10;
-  x.drawImage(S.cur.bases[t], 0, 0); x.lineWidth = 3;
+  x.drawImage(S.cur.bases[t], 0, 0); x.lineWidth = 3; x.fillStyle = 'rgba(16,185,129,.4)'; x.strokeStyle = '#10B981';
   for (let r = 1; r <= n; r++) {
     const a = S.cur.ans[bs ? 40 + r : t * 10 + r];
     a.L.forEach((l, i) => {
+      if (!a.sel.includes(l)) return;
       const q = cell(t, r, i + 1), X = q.x * c.width + 3, Y = q.y * c.height + 3, w = q.w * c.width - 6, h = q.h * c.height - 6;
-      const on = a.sel.includes(l), cn = !bs && !on && a.rt[i] > S.cfg.cancel / 100;
-      if (on) { x.fillStyle = a.doubt ? 'rgba(245,158,11,.4)' : 'rgba(16,185,129,.4)'; x.strokeStyle = a.doubt ? '#F59E0B' : '#10B981'; x.fillRect(X, Y, w, h); x.strokeRect(X, Y, w, h) }
-      else if (cn) { x.strokeStyle = '#F59E0B'; x.setLineDash([6, 4]); x.strokeRect(X, Y, w, h); x.setLineDash([]) }
+      x.fillRect(X, Y, w, h); x.strokeRect(X, Y, w, h);
     });
   }
 }
@@ -294,7 +291,8 @@ function tap(e, t, c) {
   const fx = (e.clientX - r0.left) / r0.width, fy = (e.clientY - r0.top) / r0.height;
   const row = Math.floor((fy - g.hdr) / g.row) + 1, col = Math.floor((fx - g.no) / ((1 - g.no) / m)) + 1;
   if (row < 1 || row > n || col < 1 || col > m) return;
-  const a = S.cur.ans[bs ? 40 + row : t * 10 + row], l = a.L[col - 1], i = a.sel.indexOf(l);
+  const a = S.cur.ans[bs ? 40 + row : t * 10 + row]; if (a.off) return;   // nomor tanpa kunci tidak bisa diubah
+  const l = a.L[col - 1], i = a.sel.indexOf(l);
   if (a.type === 'PGK') { i >= 0 ? a.sel.splice(i, 1) : a.sel.push(l); a.sel.sort() } else a.sel = i >= 0 ? [] : [l];
   a.doubt = false; draw(t); recalc();
 }
@@ -302,8 +300,8 @@ function recalc() {
   const r = S.cur.score = score(S.cur.ans, S.exam);
   $('#sc').textContent = r ? r.total.toFixed(1) : '–';
   $('#scd').textContent = r ? `PG ${r.PG} · PGK ${r.PGK} · B/S ${r.BS}` : 'Kunci ujian belum dimuat';
-  const d = Object.values(S.cur.ans).filter(a => a.doubt).length;
-  $('#dbt').textContent = d ? `${d} soal ragu (kuning)` : 'Semua terdeteksi jelas';
+  const on = Object.values(S.cur.ans).filter(a => !a.off);
+  $('#dbt').textContent = `${on.filter(a => a.sel.length).length}/${on.length} soal terisi`;
 }
 $('#nopes').oninput = () => {
   const v = $('#nopes').value.trim(), s = S.siswa.find(x => String(x.Nomor_Peserta).trim() === v);
@@ -395,10 +393,18 @@ function analyze(h) {
   }
   return { h, nama: h.nama_siswa || '(tanpa nama)', no: String(h.nomor_peserta), kelas: h.kelas || '', nilai: h.total_nilai, ujian: h.id_ujian, ans, st, ok, part, tot: totOf(h.id_ujian) };
 }
+const nm = (a, b) => a.nama.localeCompare(b.nama, 'id');
+const SORTS = {
+  'time-desc': (a, b) => (b.h.timestamp || '').localeCompare(a.h.timestamp || ''),
+  'time-asc': (a, b) => (a.h.timestamp || '').localeCompare(b.h.timestamp || ''),
+  'name-asc': nm, 'name-desc': (a, b) => nm(b, a),
+  'no-asc': (a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }),
+  'kelas': (a, b) => a.kelas.localeCompare(b.kelas, 'id', { numeric: true }) || nm(a, b),
+  'score-desc': (a, b) => b.nilai - a.nilai || nm(a, b), 'score-asc': (a, b) => a.nilai - b.nilai || nm(a, b)
+};
 function rekapRows() {
   const ex = S.rExam || '*';
-  return S.hasil.filter(h => ex === '*' || h.id_ujian === ex).map(analyze)
-    .sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+  return S.hasil.filter(h => ex === '*' || h.id_ujian === ex).map(analyze).sort(SORTS[S.rSort] || SORTS.kelas);
 }
 function viewNums(R) {   // nomor yang ditampilkan = gabungan nomor berkunci dari ujian pada tabel
   const s = new Set(); [...new Set(R.map(r => r.ujian))].forEach(e => numsOf(e).forEach(n => s.add(n)));
@@ -418,6 +424,8 @@ function renderRekap() {
   if (S.rExam !== '*' && !exs.includes(S.rExam)) S.rExam = '*';
   $('#rExam').innerHTML = `<option value="*">Semua ujian</option>` + exs.map(e => `<option ${e === S.rExam ? 'selected' : ''}>${esc(e)}</option>`).join('');
   $('#rExam').onchange = e => { S.rExam = e.target.value; renderRekap() };
+  $('#rSort').value = SORTS[S.rSort] ? S.rSort : 'kelas';
+  $('#rSort').onchange = e => { S.rSort = e.target.value; LSs('ljk_rsort', S.rSort); renderRekap() };
   const em = $('#rEssayMax'), one = S.rExam !== '*';
   em.disabled = !one; em.value = one ? (S.essayMax[S.rExam] || 0) : '';
   $('#rEssayHint').textContent = one ? (S.essayMax[S.rExam] > 0 ? 'Essay ikut dihitung ke nilai akhir' : '0 = essay dicatat saja, tidak masuk nilai') : 'Pilih satu ujian untuk mengatur';
