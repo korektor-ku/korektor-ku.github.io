@@ -2,16 +2,16 @@
 /* ===== Util & State ===== */
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const LSg = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch { return d } };
-const LSs = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) { if (!LSs.w) { LSs.w = 1; setTimeout(() => toast('Penyimpanan perangkat penuh — hapus hasil lama', 'err'), 0) } } };
 /* >>> PASTE URL WEB APP (hasil deploy Apps Script, berakhiran /exec) DI SINI <<< */
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbwBcPE3HXwiBnRm-NsfmTENyOZG5Z9uCQDdfio_ZiGohApO81lZ14xdk9v9VuAdYkbg-Q/exec';
 const HAS_URL = /^https:\/\/script\.google\.com\/.+\/exec$/.test(GAS_URL.trim());
 const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 4, C: 20, Cbs: 10, Cd: 8 };   // hasil kalibrasi pada foto LJK contoh
 const S = {
   url: HAS_URL ? GAS_URL.trim() : LSg('ljk_url', ''), siswa: LSg('ljk_siswa', []), kunci: LSg('ljk_kunci', []), hasil: LSg('ljk_hasil', []),
-  cfg: { ...DEF, ...LSg('ljk_cfg2', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
+  cfg: { ...DEF, ...LSg('ljk_cfg2', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), hDel: LSg('ljk_hdel', []), lastPull: '', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null
 };
-const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg2', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend) };
+const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg2', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend); LSs('ljk_hdel', S.hDel) };
 const icons = () => window.lucide && lucide.createIcons();
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = v => { const n = parseFloat(String(v ?? '').trim().replace(',', '.')); return isNaN(n) ? NaN : n };   // terima 1.5 maupun 1,5
@@ -38,7 +38,7 @@ function tab(n) {
   $$('[data-sec]').forEach(s => s.classList.toggle('hidden', s.dataset.sec !== n));
   $$('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === n));
   n === 'scan' ? startCam() : stopCam();
-  if (n === 'kunci') renderKunci(); if (n === 'rekap') renderRekap(); if (n === 'set') renderSet();
+  if (n === 'kunci') renderKunci(); if (n === 'rekap') { renderRekap(); if (S.url && navigator.onLine) pull(true) } if (n === 'set') renderSet();
   icons();
 }
 function menu(open) {   // buka/tutup menu garis tiga
@@ -314,9 +314,10 @@ $('#btnMan').onclick = () => { closeSheet(); manual(S.cur.src) };
 $('#btnSave').onclick = () => {
   const no = $('#nopes').value.trim(); if (!no) return toast('Isi Nomor Peserta dulu', 'warn');
   const r = S.cur.score; if (!r) return toast('Kunci jawaban ujian ini belum ada', 'err');
-  const it = { id_ujian: S.exam, nomor_peserta: no, nama_siswa: $('#nama').value.trim(), kelas: $('#kelas').value.trim(), skor_pg: r.PG, skor_pgk: r.PGK, skor_bs: r.BS, total_nilai: +r.total.toFixed(2), detail: r.det, essay: null, timestamp: new Date().toISOString(), synced: false };
+  const it = { id_ujian: S.exam, nomor_peserta: no, nama_siswa: $('#nama').value.trim(), kelas: $('#kelas').value.trim(), skor_pg: r.PG, skor_pgk: r.PGK, skor_bs: r.BS, total_nilai: +r.total.toFixed(2), detail: r.det, essay: null, maks_essay: +(S.essayMax[S.exam] || 0), timestamp: new Date().toISOString(), synced: false };
   const prev = S.hasil.find(h => h.id_ujian === it.id_ujian && h.nomor_peserta === no); if (prev) it.essay = prev.essay ?? null;
   S.hasil = S.hasil.filter(h => !(h.id_ujian === it.id_ujian && h.nomor_peserta === no)); S.hasil.push(it);
+  S.hDel = S.hDel.filter(k => k !== it.id_ujian + '|' + no);
   save(); closeSheet(); status(); toast('Tersimpan ke antrean lokal');
   if (navigator.onLine && S.url) sync(true);
 };
@@ -373,7 +374,7 @@ function reconcile(h) {
   const ans = {}, d = h.detail || {};
   Object.keys(d).forEach(n => ans[n] = { sel: d[n].j ? String(d[n].j).split(',') : [] });
   const r = score(ans, h.id_ujian); if (!r) return false;
-  const em = +(S.essayMax[h.id_ujian] || 0), es = h.essay == null || h.essay === '' ? 0 : +h.essay, obj = r.PG + r.PGK + r.BS;
+  const em = h.maks_essay != null ? +h.maks_essay : +(S.essayMax[h.id_ujian] || 0), es = h.essay == null || h.essay === '' ? 0 : +h.essay, obj = r.PG + r.PGK + r.BS;
   const nv = { skor_pg: r.PG, skor_pgk: r.PGK, skor_bs: r.BS, total_nilai: +((em > 0 ? (obj + es) / (r.max + em) : obj / r.max) * 100).toFixed(2) };
   const ch = Object.keys(nv).some(k => h[k] !== nv[k]);
   if (ch) { Object.assign(h, nv); h.detail = r.det; h.synced = false }
@@ -429,7 +430,12 @@ function renderRekap() {
   const em = $('#rEssayMax'), one = S.rExam !== '*';
   em.disabled = !one; em.value = one ? (S.essayMax[S.rExam] || 0) : '';
   $('#rEssayHint').textContent = one ? (S.essayMax[S.rExam] > 0 ? 'Essay ikut dihitung ke nilai akhir' : '0 = essay dicatat saja, tidak masuk nilai') : 'Pilih satu ujian untuk mengatur';
-  em.onchange = () => { S.essayMax[S.rExam] = Math.max(0, num(em.value) || 0); save(); renderRekap() };
+  em.onchange = () => {
+    const v = Math.max(0, num(em.value) || 0); S.essayMax[S.rExam] = v;
+    S.hasil.filter(h => h.id_ujian === S.rExam && h.maks_essay !== v).forEach(h => { h.maks_essay = v; h.synced = false; reconcile(h) });
+    save(); status(); renderRekap();
+  };
+  $('#rSrc').textContent = !S.url ? 'Mode lokal — atur URL Web App di Pengaturan agar data tampil di semua perangkat' : S.lastPull ? `Data dari Google Sheet · diperbarui ${S.lastPull}${S.hasil.some(h => !h.synced) ? ' · ' + S.hasil.filter(h => !h.synced).length + ' menunggu kirim' : ''}` : 'Memuat data dari Google Sheet…';
   const R = rekapRows(), n = R.length, avg = n ? R.reduce((s, r) => s + r.nilai, 0) / n : 0;
   $('#rStat').innerHTML = [['Siswa', n], ['Rata-rata', avg.toFixed(1)], ['Tertinggi', n ? Math.max(...R.map(r => r.nilai)).toFixed(1) : '–']]
     .map(([a, b]) => `<div class="bg-white rounded-2xl p-3 shadow-sm text-center"><div class="text-xs text-slate-500">${a}</div><div class="text-xl font-extrabold text-indigo-600">${b}</div></div>`).join('');
@@ -517,8 +523,10 @@ function exportPdf() {
 }
 $('#btnXlsx').onclick = exportXlsx; $('#btnPdf').onclick = exportPdf;
 $('#rList').onclick = e => {
-  const b = e.target.closest('[data-del]'); if (!b || !confirm('Hapus hasil ini?')) return;
-  S.hasil = S.hasil.filter(h => h.id_ujian + '|' + h.nomor_peserta !== b.dataset.del); save(); status(); renderRekap();
+  const b = e.target.closest('[data-del]'); if (!b || !confirm('Hapus hasil ini? (juga dihapus dari Google Sheet)')) return;
+  const k = b.dataset.del; S.hasil = S.hasil.filter(h => h.id_ujian + '|' + h.nomor_peserta !== k);
+  if (!S.hDel.includes(k)) S.hDel.push(k);
+  save(); status(); renderRekap(); pushHDel();
 };
 /* ===== Editor kunci jawaban (input langsung dari web) ===== */
 const EDL = n => n > 40 ? ['B', 'S'] : ['A', 'B', 'C', 'D'];
@@ -607,7 +615,7 @@ $('#btnUrl').onclick = () => {
 $('#btnCfg').onclick = () => { FIELDS.forEach(([k]) => S.cfg[k] = +$('#cfg_' + k).value || DEF[k]); save(); toast('Kalibrasi disimpan') };
 $('#btnReset').onclick = () => { if (confirm('Hapus SEMUA hasil lokal (termasuk antrean belum terkirim)?')) { S.hasil = []; save(); status(); toast('Data lokal dihapus', 'info') } };
 $('#btnPull').onclick = () => pull();
-$('#btnTest').onclick = async () => { try { const j = await api(); toast(`Koneksi OK: ${j.siswa.length} siswa, ${j.kunci.length} butir kunci`) } catch (e) { toast(e.message, 'err') } }; $('#btnSync').onclick = () => sync(); $('#btnSyncR').onclick = () => sync();
+$('#btnTest').onclick = async () => { try { const j = await api(); toast(`Koneksi OK: ${j.siswa.length} siswa, ${j.kunci.length} butir kunci`) } catch (e) { toast(e.message, 'err') } }; $('#btnSync').onclick = () => sync(); $('#btnSyncR').onclick = async () => { await sync(); await pull(true) };
 
 /* ===== Sinkronisasi ===== */
 async function api(opt) {
@@ -621,16 +629,38 @@ async function api(opt) {
 }
 async function pull(silent) {
   if (!S.url) return toast('Atur URL Web App dulu', 'warn');
-  await pushKunci();
+  await pushKunci(); await pushHDel();
   try {
     const j = await api();
     S.siswa = j.siswa; S.kunci = j.kunci.filter(k => !S.kPend[k.ID_Ujian]).concat(S.kunci.filter(k => S.kPend[k.ID_Ujian] === 'save')); if (!exams().includes(S.exam)) S.exam = exams()[0] || '';
-    save(); fillExam(); renderKunci(); if (silent !== true) toast(`Dimuat: ${j.siswa.length} siswa, ${j.kunci.length} butir kunci`);
-  } catch (e) { toast('Gagal memuat: ' + e.message, 'err') }
+    mergeHasil(j.hasil || []); S.lastPull = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    save(); status(); fillExam(); renderKunci();
+    if (!$('[data-sec="rekap"]').classList.contains('hidden')) renderRekap();
+    if (silent !== true) toast(`Dimuat: ${j.siswa.length} siswa, ${j.kunci.length} butir kunci, ${(j.hasil || []).length} hasil`);
+  } catch (e) { silent === true ? toast('Server tidak terjangkau — menampilkan data di perangkat ini', 'info') : toast('Gagal memuat: ' + e.message, 'err') }
+}
+// Gabungkan hasil dari Google Sheet ke data lokal (semua perangkat melihat data yang sama)
+function mergeHasil(list) {
+  const key = h => h.id_ujian + '|' + h.nomor_peserta, local = new Map(S.hasil.map(h => [key(h), h])), del = new Set(S.hDel), onSrv = new Set();
+  list.forEach(sv => {
+    const k = key(sv); onSrv.add(k); if (del.has(k)) return;           // sedang menunggu dihapus di server
+    const lc = local.get(k);
+    if (!lc) S.hasil.push({ ...sv, synced: true });
+    else if (lc.synced) Object.assign(lc, sv, { synced: true });        // baris tersinkron: server = sumber kebenaran
+    if (!lc || lc.synced) { if (sv.maks_essay != null) S.essayMax[sv.id_ujian] = +sv.maks_essay }
+  });
+  S.hasil = S.hasil.filter(h => !h.synced || onSrv.has(key(h)));        // sudah dihapus dari perangkat lain
+}
+async function pushHDel() {   // hapus hasil di Google Sheet
+  if (!S.url || !navigator.onLine || !S.hDel.length) return;
+  try {
+    await api({ method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'deleteHasil', items: S.hDel.map(k => { const i = k.indexOf('|'); return { id_ujian: k.slice(0, i), nomor_peserta: k.slice(i + 1) } }) }) });
+    S.hDel = []; save();
+  } catch (e) { toast('Penghapusan belum terkirim: ' + e.message, 'warn') }
 }
 async function sync(silent) {
   if (!S.url) return silent || toast('Atur URL Web App dulu', 'warn');
-  await pushKunci(); S.hasil.forEach(reconcile); const p = S.hasil.filter(h => !h.synced); if (!p.length) return silent || toast('Tidak ada antrean', 'info');
+  await pushKunci(); await pushHDel(); S.hasil.forEach(reconcile); const p = S.hasil.filter(h => !h.synced); if (!p.length) return silent || toast('Tidak ada antrean', 'info');
   try {
     const j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'saveResults', data: p.map(({ synced, ...x }) => x) }) });
     p.forEach(h => h.synced = true); save(); toast(`${j.saved} data tersinkron`);
