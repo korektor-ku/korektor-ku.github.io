@@ -78,6 +78,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
   <!-- 1. SCAN -->
   <section data-sec="scan">
     <div class="mb-3"><label class="text-xs font-bold text-slate-500">UJIAN AKTIF</label><select class="examSel inp mt-1"></select></div>
+    <div class="mb-3"><label class="text-xs font-bold text-slate-500">PILIH TEMPLATE LJK</label><select class="tplSel inp mt-1"></select></div>
     <div id="camBox" class="relative rounded-2xl overflow-hidden bg-slate-900 shadow-lg" style="aspect-ratio:3/4">
       <video id="vid" class="absolute inset-0 w-full h-full object-cover" autoplay playsinline muted></video>
       <div class="cn tl"></div><div class="cn tr"></div><div class="cn bl"></div><div class="cn br"></div>
@@ -89,7 +90,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
       <input id="zoom" type="range" aria-label="Zoom" class="hidden absolute bottom-4 left-12 right-12 z-10 accent-indigo-400">
       <div id="busy" class="hidden absolute inset-0 bg-slate-900/70 flex items-center justify-center text-white font-bold">Memproses…</div>
     </div>
-    <p class="text-xs text-slate-500 text-center mt-3">Cocokkan titik panduan dengan sudut kelima tabel, ketuk layar untuk fokus, lalu ambil foto. Titik bisa dimatikan lewat tombol di kiri atas.</p>
+    <p id="camHint" class="text-xs text-slate-500 text-center mt-3">Cocokkan titik panduan dengan sudut kelima tabel, ketuk layar untuk fokus, lalu ambil foto. Titik bisa dimatikan lewat tombol di kiri atas.</p>
     <div class="flex items-center justify-center gap-6 mt-4">
       <label class="w-14 h-14 rounded-2xl bg-white shadow flex items-center justify-center text-indigo-600 cursor-pointer"><i data-lucide="image-up"></i><input id="file" type="file" accept="image/*" class="hidden"></label>
       <button id="btnCap" class="w-20 h-20 rounded-full bg-indigo-600 text-white shadow-xl shadow-indigo-300 flex items-center justify-center active:scale-95 transition"><i data-lucide="camera" class="w-8 h-8"></i></button>
@@ -101,6 +102,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
   <section data-sec="kunci" class="hidden">
     <h2 class="font-extrabold text-xl mb-3">Kunci & Soal</h2>
     <select class="examSel inp mb-2"></select>
+    <label class="text-[11px] font-bold text-slate-500">PILIH TEMPLATE LJK</label><select class="tplSel inp mb-2 mt-1"></select>
     <div class="flex gap-2 mb-3">
       <button id="kNew" class="btn bg-indigo-600 text-white text-sm flex-1 flex items-center justify-center gap-1"><i data-lucide="plus" class="w-4 h-4"></i>Ujian Baru</button>
       <button id="kEdit" class="btn bg-indigo-50 text-indigo-700 text-sm flex-1 flex items-center justify-center gap-1"><i data-lucide="pencil" class="w-4 h-4"></i>Ubah Kunci</button>
@@ -188,10 +190,19 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
       
       <span class="text-slate-400 self-center">Ketuk kotak untuk koreksi</span>
     </div>
+    <div class="bg-white rounded-2xl shadow-sm p-2">
+      <canvas id="prev" class="w-full max-h-56 object-contain rounded-xl cursor-pointer"></canvas>
+      <p class="text-[11px] text-slate-400 text-center mt-1">Garis &amp; titik hijau = sudut tabel hasil deteksi. Ketuk foto atau “Atur Sudut” untuk menggeser titik.</p>
+    </div>
     <div id="tables" class="grid grid-cols-2 gap-2"></div>
     <div class="bg-white rounded-2xl shadow-sm p-4 space-y-3">
       <div><label class="text-xs font-bold text-slate-500">NOMOR PESERTA</label><input id="nopes" class="inp mt-1" inputmode="numeric" placeholder="mis. 08051"><p id="lookup" class="text-xs mt-1 text-slate-500"></p></div>
       <div class="grid grid-cols-2 gap-2"><div><label class="text-xs font-bold text-slate-500">NAMA</label><input id="nama" class="inp mt-1"></div><div><label class="text-xs font-bold text-slate-500">KELAS</label><input id="kelas" class="inp mt-1"></div></div>
+    </div>
+    <div id="essayBox" class="hidden bg-white rounded-2xl shadow-sm p-4">
+      <label for="essayIn" class="text-xs font-bold text-slate-500">SKOR URAIAN (MANUAL)</label>
+      <input id="essayIn" class="inp mt-1" type="text" inputmode="decimal" value="0">
+      <p id="essayHint" class="text-[11px] text-slate-400 mt-1"></p>
     </div>
     <div class="bg-indigo-600 text-white rounded-2xl p-4 flex items-center justify-between">
       <div><div class="text-xs opacity-80">Nilai Akhir</div><div id="sc" class="text-4xl font-extrabold">–</div></div>
@@ -212,23 +223,24 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
   </div>
   <div class="flex-1 overflow-y-auto px-4 py-3 max-w-lg w-full mx-auto">
     <div class="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+      <div><label class="text-xs font-bold text-slate-500">TEMPLATE LJK</label><select id="kTpl" class="tplOpt inp mt-1"></select></div>
       <div><label class="text-xs font-bold text-slate-500">ID UJIAN</label><input id="kId" class="inp mt-1" placeholder="mis. PPKN-ASAT-2026"></div>
       <div><label class="text-xs font-bold text-slate-500">MATA PELAJARAN</label><input id="kMapel" class="inp mt-1" placeholder="mis. PPKn"></div>
-      <div class="grid grid-cols-3 gap-2">
+      <div id="kBw" class="grid grid-cols-3 gap-2">
         <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT PG<br>/ soal</label><input id="kBPG" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
-        <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT PGK<br>/ jawaban benar</label><input id="kBPGK" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
+        <div id="kBPGKw"><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT PGK<br>/ jawaban benar</label><input id="kBPGK" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
         <div><label class="text-[11px] font-bold text-slate-500 leading-tight block">BOBOT B–S<br>/ soal</label><input id="kBBS" type="text" inputmode="decimal" class="inp mt-1" value="1"></div>
       </div>
       <div class="rounded-xl bg-indigo-50 text-indigo-800 text-[11px] leading-relaxed p-3">
         <b>Skor desimal:</b> boleh pakai titik atau koma (mis. <b>1,5</b>). Skor soal PG &amp; B–S = bobot jika benar. Skor PGK = bobot × jumlah jawaban benar yang dipilih.<br>
         Contoh bobot PGK <b>1,5</b>, kunci <b>AC</b>: jawab AC = <b>3</b> · AB = <b>1,5</b> · BD = <b>0</b>.
       </div>
-      <div class="grid grid-cols-3 gap-2">
-        <div><label class="text-[11px] font-bold text-slate-500">JUMLAH PG</label><input id="kNPG" type="number" min="0" max="20" inputmode="numeric" class="inp mt-1" value="20"></div>
-        <div><label class="text-[11px] font-bold text-slate-500">JUMLAH PGK</label><input id="kNPGK" type="number" min="0" max="20" inputmode="numeric" class="inp mt-1" value="20"></div>
+      <div id="kNw" class="grid grid-cols-3 gap-2">
+        <div><label class="text-[11px] font-bold text-slate-500">JUMLAH PG</label><input id="kNPG" type="number" min="0" max="40" inputmode="numeric" class="inp mt-1" value="20"></div>
+        <div id="kNPGKw"><label class="text-[11px] font-bold text-slate-500">JUMLAH PGK</label><input id="kNPGK" type="number" min="0" max="20" inputmode="numeric" class="inp mt-1" value="20"></div>
         <div><label class="text-[11px] font-bold text-slate-500">JUMLAH B–S</label><input id="kNBS" type="number" min="0" max="5" inputmode="numeric" class="inp mt-1" value="5"></div>
       </div>
-      <p class="text-[11px] text-slate-400">Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41. Nilai akhir = total poin ÷ poin maksimal × 100.</p>
+      <p id="kNote" class="text-[11px] text-slate-400">Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41. Nilai akhir = total poin ÷ poin maksimal × 100.</p>
     </div>
     <div class="bg-white rounded-2xl shadow-sm p-4 mt-3 space-y-2">
       <div class="text-xs font-extrabold text-slate-600">ISI CEPAT (opsional)</div>
@@ -245,10 +257,27 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
 </div>
 
 <!-- MODE MANUAL 4 TITIK -->
-<div id="man" class="hidden fixed inset-0 z-50 bg-slate-900 flex flex-col">
-  <div class="p-3 text-white text-sm font-bold text-center" id="manT"></div>
-  <div class="flex-1 overflow-auto flex items-start justify-center"><canvas id="manC" class="max-w-full"></canvas></div>
-  <div class="p-3 grid grid-cols-2 gap-2"><button id="manUndo" class="btn bg-white/10 text-white">Urungkan</button><button id="manCancel" class="btn bg-rose-500 text-white">Batal</button></div>
+<div id="man" class="hidden fixed inset-0 z-50 bg-slate-900 flex flex-col" style="padding-top:env(safe-area-inset-top)">
+  <div class="px-3 pt-3 pb-2 text-white text-center">
+    <div id="manT" class="text-sm font-bold"></div>
+    <div class="text-[11px] text-slate-300 mt-0.5">Seret titik hijau ke pojok tabel. Sentuh area kosong untuk menggeser foto.</div>
+  </div>
+  <div id="manBox" class="flex-1 overflow-auto bg-black" style="-webkit-overflow-scrolling:touch">
+    <div id="manWrap" class="relative mx-auto" style="-webkit-user-select:none;user-select:none;-webkit-touch-callout:none">
+      <canvas id="manBase" class="absolute left-0 top-0"></canvas>
+      <canvas id="manC" class="absolute left-0 top-0" style="touch-action:pan-x pan-y"></canvas>
+    </div>
+  </div>
+  <canvas id="manLoupe" width="240" height="240" class="hidden fixed z-[70] pointer-events-none rounded-full border-4 border-white shadow-2xl" style="width:120px;height:120px;top:calc(env(safe-area-inset-top,0px) + 8px)"></canvas>
+  <div class="px-3 pt-2 grid grid-cols-4 gap-2 text-xs">
+    <button data-mz="fit" class="btn bg-white/10 text-white py-2">Pas</button><button data-mz="1" class="btn bg-white/10 text-white py-2">1×</button>
+    <button data-mz="2" class="btn bg-white/10 text-white py-2">2×</button><button data-mz="3" class="btn bg-white/10 text-white py-2">3×</button>
+  </div>
+  <div class="p-3 grid grid-cols-3 gap-2" style="padding-bottom:calc(.75rem + env(safe-area-inset-bottom))">
+    <button id="manReset" class="btn bg-white/10 text-white text-sm">Reset</button>
+    <button id="manCancel" class="btn bg-rose-500 text-white text-sm">Batal</button>
+    <button id="manGo" class="btn bg-emerald-500 text-white text-sm leading-tight">Proses Ulang / Koreksi</button>
+  </div>
 </div>
 
 <div id="toasts" class="fixed top-16 inset-x-4 max-w-md mx-auto z-[60] space-y-2 pointer-events-none"></div>
