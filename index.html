@@ -120,6 +120,19 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
       <button id="btnPdf" class="btn bg-rose-50 text-rose-600 text-sm flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i>PDF</button>
     </div>
     <div class="flex items-center gap-2 mb-3 bg-white rounded-2xl shadow-sm px-3 py-2">
+      <label for="rSort" class="text-[11px] font-bold text-slate-500 whitespace-nowrap">URUTKAN</label>
+      <select id="rSort" class="inp text-sm !py-1.5">
+        <option value="kelas">Kelas, lalu nama A–Z</option>
+        <option value="time-desc">Waktu scan: terbaru</option>
+        <option value="time-asc">Waktu scan: terlama</option>
+        <option value="name-asc">Nama A–Z</option>
+        <option value="name-desc">Nama Z–A</option>
+        <option value="no-asc">Nomor peserta</option>
+        <option value="score-desc">Nilai tertinggi</option>
+        <option value="score-asc">Nilai terendah</option>
+      </select>
+    </div>
+    <div class="flex items-center gap-2 mb-3 bg-white rounded-2xl shadow-sm px-3 py-2">
       <label for="rGuru" class="text-[11px] font-bold text-slate-500 whitespace-nowrap">NAMA GURU</label>
       <input id="rGuru" type="text" class="inp text-sm !py-1.5" placeholder="Nama guru pengampu (tertulis di Excel & PDF)">
     </div>
@@ -169,7 +182,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
   <div class="flex-1 overflow-y-auto px-4 py-3 space-y-4 max-w-lg w-full mx-auto">
     <div class="flex gap-3 text-[11px] font-bold">
       <span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700">■ Terdeteksi</span>
-      <span class="px-2 py-1 rounded-lg bg-amber-50 text-amber-700">■ Ragu / coretan</span>
+      
       <span class="text-slate-400 self-center">Ketuk kotak untuk koreksi</span>
     </div>
     <div id="tables" class="grid grid-cols-2 gap-2"></div>
