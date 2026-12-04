@@ -1,4 +1,4 @@
-const V = 'ljk-v4';
+const V = 'ljk-v5';
 const SHELL = ['./', './index.html', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
