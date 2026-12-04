@@ -478,7 +478,7 @@ async function runAI(src) {
   if (!navigator.onLine) return toast('Mode Cerdas AI butuh internet — pakai Mode Cepat (offline)', 'warn');
   const ks = S.kunci.filter(k => k.ID_Ujian === S.exam); if (!ks.length) return toast('Kunci jawaban ujian ini belum ada', 'err');
   setBusy('AI sedang membaca jawaban & tulisan tangan…');
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 75000);
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 120000);
   try {
     let c = src.width > src.height ? rotateCanvas(src, 'cw') : src;   // foto tertidur ditegakkan
     if (S.aiCensor) c = cropTop(c, 0.2);                              // privasi: buang 20% atas (kop & identitas)
@@ -486,7 +486,7 @@ async function runAI(src) {
     const payload = { action: 'ai_grade', id_ujian: S.exam, imageBase64: img.b64,
       kunciJawaban: { soal: ks.map(k => ({ no: +k.Nomor_Soal, tipe: k.Tipe_Soal, kunci: String(k.Kunci), bobot: num(k.Bobot) || 1 })), uraian: { rubrik: (S.rubrik[S.exam] || '').trim(), maks: em } } };
     let j; try { j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload), signal: ctl.signal }) }
-    catch (e) { throw new Error(ctl.signal.aborted ? 'AI terlalu lama merespons (>75 dtk) — coba lagi' : e.message) }
+    catch (e) { throw new Error(ctl.signal.aborted ? 'AI terlalu lama merespons (>2 menit) — coba lagi' : e.message) }
     showAi(img.canvas, j.result, ks);
   } catch (e) { console.error(e); toast('AI gagal: ' + e.message, 'err') }
   clearTimeout(tm); setBusy('');
@@ -497,7 +497,7 @@ function showAi(canvas, res, ks) {
     const no = +k.Nomor_Soal, type = k.Tipe_Soal, L = type === 'BS' ? ['B', 'S'] : ['A', 'B', 'C', 'D'], r = map[no];
     ans[no] = { sel: r ? r.sel.filter(x => L.includes(x)) : [], doubt: !!(r && r.ragu), rt: [], type, L };
   });
-  S.cur = { src: canvas, quads: [], ans, bases: [], tpl: S.tpl, ai: res, uraian: true, auto: null };
+  S.cur = { src: canvas, quads: [], ans, bases: [], tpl: S.tpl, ai: res, uraian: true, auto: null, bg: canvas.toDataURL('image/jpeg', 0.7) };
   openSheet(false);
   const id = res.identitas || {}, u = res.uraian || {}, em = +(S.essayMax[S.exam] || 0);
   $('#nama').value = id.nama || ''; $('#kelas').value = id.kelas || '';
@@ -507,14 +507,22 @@ function showAi(canvas, res, ks) {
   if (nt) { nt.classList.remove('hidden'); nt.innerHTML = `<b>Catatan AI</b> — periksa sebelum menyimpan.` + (u.dinilai ? `<br><b>Uraian:</b> ${esc(u.alasan || '-')}<br><span class="text-slate-400">Terbaca: ${esc(u.tulisan_siswa || '-')}</span>` : `<br>${esc(u.alasan || 'Uraian tidak dinilai (rubrik/skor maks belum diisi).')}`) + (res.catatan ? `<br>${esc(res.catatan)}` : '') + `<br><span class="text-amber-600">Huruf berlatar kuning = AI ragu / kosong.</span>`; }
   recalc();
 }
+function viewPhoto() {   // foto LJK layar penuh (gulir untuk menggeser)
+  const o = document.createElement('div'); o.className = 'fixed inset-0 z-[80] bg-black overflow-auto';
+  o.innerHTML = `<button type="button" class="fixed top-3 right-3 z-10 bg-white/90 rounded-full px-4 py-2 text-sm font-bold">Tutup</button><img alt="Foto LJK" src="${S.cur.bg}" style="width:220%;max-width:none">`;
+  o.querySelector('button').onclick = () => o.remove(); document.body.append(o);
+}
 function renderAiGrid() {
   const box = $('#tables'); box.innerHTML = '';
+  // LJK tampil di belakang jawaban terdeteksi: foto jadi latar (dipudarkan), kartu & huruf di atasnya
+  box.className = 'grid grid-cols-2 gap-1.5 p-2 rounded-2xl border border-slate-200';
+  box.style.backgroundImage = `linear-gradient(rgba(248,250,252,.72),rgba(248,250,252,.72)), url(${S.cur.bg})`; box.style.backgroundSize = '100% 100%'; box.style.backgroundRepeat = 'no-repeat';
   Object.keys(S.cur.ans).map(Number).sort((a, b) => a - b).forEach(no => {
     const a = S.cur.ans[no], row = document.createElement('div');
-    row.className = 'flex items-center gap-1 bg-white rounded-xl border border-slate-200 px-1.5 py-1';
+    row.className = 'flex items-center gap-1 bg-white/80 backdrop-blur-[1px] rounded-xl border border-slate-200 px-1.5 py-1';
     row.innerHTML = `<span class="w-6 text-[11px] font-bold text-slate-500 text-right">${no}</span>` + a.L.map(l => {
       const on = a.sel.includes(l);
-      return `<button type="button" data-no="${no}" data-l="${l}" class="w-7 h-7 rounded-lg text-xs font-bold ${on ? 'bg-emerald-500 text-white' : a.doubt && !a.sel.length ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'}">${l}</button>`;
+      return `<button type="button" data-no="${no}" data-l="${l}" class="w-7 h-7 rounded-lg text-xs font-bold ${on ? 'bg-emerald-500 text-white' : a.doubt && !a.sel.length ? 'bg-amber-100 text-amber-700' : 'bg-white/90 text-slate-500 border border-slate-200'}">${l}</button>`;
     }).join('');
     box.append(row);
   });
@@ -550,7 +558,7 @@ function drawPrev() {   // pratinjau foto: hanya area tabel, garis tipis + titik
 function renderTables() {
   const box = $('#tables'), T = TPLS[S.cur.tpl]; box.innerHTML = '';
   if (S.cur.ai) { box.className = 'grid grid-cols-2 gap-2'; return renderAiGrid() }
-  box.className = 'grid grid-cols-2 gap-2'; box.onclick = null;
+  box.className = 'grid grid-cols-2 gap-2'; box.onclick = null; box.style.backgroundImage = '';
   S.cur.bases.forEach((b, t) => {
     const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
     c.className = 'rounded-xl border border-slate-200 bg-white ' + T.tables[t].cls;
@@ -604,7 +612,7 @@ $('#nopes').oninput = () => {
   }
 };
 $('#btnClose').onclick = closeSheet;
-$('#prev').onclick = $('#btnMan').onclick = () => { if (S.cur.ai) return; closeSheet(); openEditor(S.cur.src, S.cur.quads, { fromSheet: true, auto: S.cur.auto }) };
+$('#prev').onclick = $('#btnMan').onclick = () => { if (S.cur.ai) return viewPhoto(); closeSheet(); openEditor(S.cur.src, S.cur.quads, { fromSheet: true, auto: S.cur.auto }) };
 $('#btnSave').onclick = () => {
   const no = $('#nopes').value.trim(); if (!no) return toast('Isi Nomor Peserta dulu', 'warn');
   const r = S.cur.score; if (!r) return toast('Kunci jawaban ujian ini belum ada', 'err');
