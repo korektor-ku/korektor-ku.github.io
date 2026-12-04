@@ -10,7 +10,7 @@ const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 14, C: 20, Cbs: 10
   vmin2: 18, vmax2: 48, pad2: 15, padBs2: 8, bsMin2: 12, C2: 20 };                        // ASAS SMPN 2 Kragan (dikalibrasi pada 4 foto contoh)
 const S = {
   url: HAS_URL ? GAS_URL.trim() : LSg('ljk_url', ''), siswa: LSg('ljk_siswa', []), kunci: LSg('ljk_kunci', []), hasil: LSg('ljk_hasil', []),
-  cfg: { ...DEF, ...LSg('ljk_cfg3', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas'), guide: LSg('ljk_guide', true), hDel: LSg('ljk_hdel', []), lastPull: '', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null, tpl: LSg('ljk_tpl', 'asat'), tplMap: LSg('ljk_tplmap', {})
+  cfg: { ...DEF, ...LSg('ljk_cfg3', {}) }, exam: LSg('ljk_exam', ''), cv: false, rExam: '*', rSort: LSg('ljk_rsort', 'kelas-no'), rKelas: '*', guide: LSg('ljk_guide', true), hDel: LSg('ljk_hdel', []), lastPull: '', essayMax: LSg('ljk_essaymax', {}), guru: LSg('ljk_guru', ''), kPend: LSg('ljk_kpend', {}), ed: null, stream: null, cur: null, man: null, tpl: LSg('ljk_tpl', 'asat'), tplMap: LSg('ljk_tplmap', {})
 };
 const save = () => { LSs('ljk_siswa', S.siswa); LSs('ljk_kunci', S.kunci); LSs('ljk_hasil', S.hasil); LSs('ljk_cfg3', S.cfg); LSs('ljk_url', S.url); LSs('ljk_exam', S.exam); LSs('ljk_essaymax', S.essayMax); LSs('ljk_kpend', S.kPend); LSs('ljk_hdel', S.hDel); LSs('ljk_tpl', S.tpl); LSs('ljk_tplmap', S.tplMap) };
 const icons = () => window.lucide && lucide.createIcons();
@@ -533,8 +533,10 @@ $('#btnSave').onclick = () => {
   const prev = S.hasil.find(h => h.id_ujian === it.id_ujian && h.nomor_peserta === no); if (prev && es === null) it.essay = prev.essay ?? null;
   S.hasil = S.hasil.filter(h => !(h.id_ujian === it.id_ujian && h.nomor_peserta === no)); S.hasil.push(it);
   S.hDel = S.hDel.filter(k => k !== it.id_ujian + '|' + no);
-  save(); closeSheet(); status(); toast('Tersimpan ke antrean lokal');
-  if (navigator.onLine && S.url) sync(true);
+  save(); closeSheet(); status();
+  if (!S.url) toast('Tersimpan di perangkat — atur URL Web App agar bisa terkirim', 'warn');
+  else if (!navigator.onLine) toast('Offline — tersimpan di perangkat, akan terkirim otomatis saat online', 'warn');
+  else { toast('Mengirim ke Google Sheets…', 'info'); sync(true) }   // langsung kirim, bukan menunggu antrean
 };
 
 /* ===== Editor Sudut Tabel: seret titik (sentuh & mouse), kaca pembesar, proses ulang ===== */
@@ -724,12 +726,14 @@ const SORTS = {
   'time-asc': (a, b) => (a.h.timestamp || '').localeCompare(b.h.timestamp || ''),
   'name-asc': nm, 'name-desc': (a, b) => nm(b, a),
   'no-asc': (a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }),
+  'kelas-no': (a, b) => a.kelas.localeCompare(b.kelas, 'id', { numeric: true }) || a.no.localeCompare(b.no, undefined, { numeric: true }) || nm(a, b),
   'kelas': (a, b) => a.kelas.localeCompare(b.kelas, 'id', { numeric: true }) || nm(a, b),
   'score-desc': (a, b) => b.nilai - a.nilai || nm(a, b), 'score-asc': (a, b) => a.nilai - b.nilai || nm(a, b)
 };
 function rekapRows() {
   const ex = S.rExam || '*';
-  return S.hasil.filter(h => ex === '*' || h.id_ujian === ex).map(analyze).sort(SORTS[S.rSort] || SORTS.kelas);
+  const kf = S.rKelas || '*';
+  return S.hasil.filter(h => (ex === '*' || h.id_ujian === ex) && (kf === '*' || (h.kelas || '').trim() === (kf === '__none' ? '' : kf))).map(analyze).sort(SORTS[S.rSort] || SORTS['kelas-no']);
 }
 function viewNums(R) {   // nomor yang ditampilkan = gabungan nomor berkunci dari ujian pada tabel
   const s = new Set(); [...new Set(R.map(r => r.ujian))].forEach(e => numsOf(e).forEach(n => s.add(n)));
@@ -749,7 +753,11 @@ function renderRekap() {
   if (S.rExam !== '*' && !exs.includes(S.rExam)) S.rExam = '*';
   $('#rExam').innerHTML = `<option value="*">Semua ujian</option>` + exs.map(e => `<option ${e === S.rExam ? 'selected' : ''}>${esc(e)}</option>`).join('');
   $('#rExam').onchange = e => { S.rExam = e.target.value; renderRekap() };
-  $('#rSort').value = SORTS[S.rSort] ? S.rSort : 'kelas';
+  const kls = [...new Set(S.hasil.filter(h => S.rExam === '*' || h.id_ujian === S.rExam).map(h => (h.kelas || '').trim()))].sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+  if (S.rKelas !== '*' && !kls.includes(S.rKelas === '__none' ? '' : S.rKelas)) S.rKelas = '*';
+  $('#rKelas').innerHTML = `<option value="*">Semua kelas</option>` + kls.map(k => `<option value="${k || '__none'}" ${(k || '__none') === S.rKelas ? 'selected' : ''}>${k ? 'Kelas ' + esc(k) : '(tanpa kelas)'}</option>`).join('');
+  $('#rKelas').onchange = e => { S.rKelas = e.target.value; renderRekap() };
+  $('#rSort').value = SORTS[S.rSort] ? S.rSort : 'kelas-no';
   $('#rSort').onchange = e => { S.rSort = e.target.value; LSs('ljk_rsort', S.rSort); renderRekap() };
   const em = $('#rEssayMax'), one = S.rExam !== '*';
   em.disabled = !one; em.value = one ? (S.essayMax[S.rExam] || 0) : '';
@@ -795,12 +803,13 @@ function mapelOf() {
   return [...new Set(S.kunci.filter(k => ids.includes(k.ID_Ujian)).map(k => k.Mata_Pelajaran))].join(', ') || '-';
 }
 const STT = { benar: 'Benar', salah: 'Salah', sebagian: 'Sebagian', kosong: 'Kosong', na: '' };
-function fname(ext) { return `Rekap_${(S.rExam && S.rExam !== '*' ? S.rExam : 'Semua')}_${new Date().toISOString().slice(0, 10)}.${ext}`.replace(/[^\w.\-]+/g, '_') }
+const kelasLbl = () => S.rKelas && S.rKelas !== '*' ? (S.rKelas === '__none' ? 'Tanpa kelas' : 'Kelas ' + S.rKelas) : 'Semua kelas';
+function fname(ext) { return `Rekap_${(S.rExam && S.rExam !== '*' ? S.rExam : 'Semua')}${S.rKelas && S.rKelas !== '*' ? '_' + kelasLbl() : ''}_${new Date().toISOString().slice(0, 10)}.${ext}`.replace(/[^\w.\-]+/g, '_') }
 function exportXlsx() {
   if (!window.XLSX) return toast('Pustaka Excel belum termuat — buka sekali saat online', 'warn');
   const R = rekapRows(); if (!R.length) return toast('Belum ada data untuk diunduh', 'warn');
   const nums = viewNums(R), ks = kunciRow();
-  const pre = [['REKAP NILAI'], ['Ujian', S.rExam && S.rExam !== '*' ? S.rExam : 'Semua ujian'], ['Mata Pelajaran', mapelOf()], ['Guru', S.guru.trim() || '-'], ['Tanggal cetak', new Date().toLocaleDateString('id-ID')], []];
+  const pre = [['REKAP NILAI'], ['Ujian', S.rExam && S.rExam !== '*' ? S.rExam : 'Semua ujian'], ['Kelas', kelasLbl()], ['Mata Pelajaran', mapelOf()], ['Guru', S.guru.trim() || '-'], ['Tanggal cetak', new Date().toLocaleDateString('id-ID')], []];
   const head = ['No', 'Nama', 'No. Peserta', 'Kelas', 'ID Ujian', 'Nilai', 'Benar PG', 'Benar PGK', 'Benar BS', 'Skor PG', 'Skor PGK', 'Skor BS', 'Nilai Essay', 'No. Benar PG', 'No. Benar PGK', 'No. Benar BS', 'Sebagian (PGK)'];
   const s1 = [...pre, [...head, ...nums.map(n => 'J' + n)]];
   if (ks) s1.push(['', 'KUNCI', ...Array(head.length - 2).fill(''), ...nums.map(n => ks[n - 1])]);   // kunci tepat di atas baris siswa
@@ -821,7 +830,7 @@ function exportPdf() {
   const doc = new J.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   if (typeof doc.autoTable !== 'function') return toast('Pustaka tabel PDF belum termuat', 'warn');
   const avg = R.reduce((s, r) => s + r.nilai, 0) / R.length, ex = S.rExam && S.rExam !== '*' ? S.rExam : 'Semua ujian';
-  doc.setFontSize(14); doc.text('Rekap Nilai - ' + ex, 10, 12);
+  doc.setFontSize(14); doc.text('Rekap Nilai - ' + ex + ' - ' + kelasLbl(), 10, 12);
   doc.setFontSize(9); doc.setTextColor(100); doc.text(`Mata pelajaran: ${mapelOf()}  |  Guru: ${S.guru.trim() || '-'}`, 10, 17);
   doc.text(`${R.length} siswa  |  rata-rata ${avg.toFixed(1)}  |  dicetak ${new Date().toLocaleString('id-ID')}`, 10, 21);
   doc.autoTable({
@@ -997,13 +1006,19 @@ async function pushHDel() {   // hapus hasil di Google Sheet
     S.hDel = []; save();
   } catch (e) { toast('Penghapusan belum terkirim: ' + e.message, 'warn') }
 }
+let syncBusy = false, syncAgain = false;
 async function sync(silent) {
+  if (syncBusy) { syncAgain = true; return }   // scan berikutnya saat pengiriman berjalan: kirim lagi setelah selesai
+  syncBusy = true;
+  try { await syncRun(silent) } finally { syncBusy = false; if (syncAgain) { syncAgain = false; sync(true) } }
+}
+async function syncRun(silent) {
   if (!S.url) return silent || toast('Atur URL Web App dulu', 'warn');
   await pushKunci(); await pushHDel(); S.hasil.forEach(reconcile); const p = S.hasil.filter(h => !h.synced); if (!p.length) return silent || toast('Tidak ada antrean', 'info');
   try {
     const j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'saveResults', data: p.map(({ synced, ...x }) => x) }) });
-    p.forEach(h => h.synced = true); save(); toast(`${j.saved} data tersinkron`);
-  } catch (e) { toast('Sinkronisasi gagal: ' + e.message, 'err') }
+    p.forEach(h => h.synced = true); save(); toast(`${j.saved} data terkirim`);
+  } catch (e) { toast('Gagal terkirim (' + e.message + ') — tersimpan di perangkat, dicoba lagi otomatis', 'err') }
   status(); renderRekap();
 }
 
