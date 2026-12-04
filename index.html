@@ -121,12 +121,14 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
     <div id="rStat" class="grid grid-cols-3 gap-2 mb-3"></div>
     <div class="flex flex-wrap gap-2 mb-3">
       <select id="rExam" class="inp text-sm flex-1 min-w-[140px]"></select>
+      <select id="rKelas" class="inp text-sm flex-1 min-w-[120px]" aria-label="Filter kelas"></select>
       <button id="btnXlsx" class="btn bg-emerald-50 text-emerald-700 text-sm flex items-center gap-2"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Excel</button>
       <button id="btnPdf" class="btn bg-rose-50 text-rose-600 text-sm flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i>PDF</button>
     </div>
     <div class="flex items-center gap-2 mb-3 bg-white rounded-2xl shadow-sm px-3 py-2">
       <label for="rSort" class="text-[11px] font-bold text-slate-500 whitespace-nowrap">URUTKAN</label>
       <select id="rSort" class="inp text-sm !py-1.5">
+        <option value="kelas-no">Kelas, lalu nomor peserta</option>
         <option value="kelas">Kelas, lalu nama A–Z</option>
         <option value="time-desc">Waktu scan: terbaru</option>
         <option value="time-asc">Waktu scan: terlama</option>
