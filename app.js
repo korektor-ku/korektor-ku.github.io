@@ -753,6 +753,8 @@ function renderRekap() {
   if (S.rExam !== '*' && !exs.includes(S.rExam)) S.rExam = '*';
   $('#rExam').innerHTML = `<option value="*">Semua ujian</option>` + exs.map(e => `<option ${e === S.rExam ? 'selected' : ''}>${esc(e)}</option>`).join('');
   $('#rExam').onchange = e => { S.rExam = e.target.value; renderRekap() };
+  if (!$('#rKelas')) { const sel = document.createElement('select'); sel.id = 'rKelas'; sel.className = 'inp text-sm flex-1 min-w-[120px]'; sel.setAttribute('aria-label', 'Filter kelas'); $('#rExam').after(sel) }   // dibuat dari JS bila index.html lama masih di cache
+  if (!$('#rSort option[value="kelas-no"]')) { const o = document.createElement('option'); o.value = 'kelas-no'; o.textContent = 'Kelas, lalu nomor peserta'; $('#rSort').prepend(o) }
   const kls = [...new Set(S.hasil.filter(h => S.rExam === '*' || h.id_ujian === S.rExam).map(h => (h.kelas || '').trim()))].sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
   if (S.rKelas !== '*' && !kls.includes(S.rKelas === '__none' ? '' : S.rKelas)) S.rKelas = '*';
   $('#rKelas').innerHTML = `<option value="*">Semua kelas</option>` + kls.map(k => `<option value="${k || '__none'}" ${(k || '__none') === S.rKelas ? 'selected' : ''}>${k ? 'Kelas ' + esc(k) : '(tanpa kelas)'}</option>`).join('');
