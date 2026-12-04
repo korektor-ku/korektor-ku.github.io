@@ -6,7 +6,7 @@ const LSs = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch
 /* >>> PASTE URL WEB APP (hasil deploy Apps Script, berakhiran /exec) DI SINI <<< */
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbwBcPE3HXwiBnRm-NsfmTENyOZG5Z9uCQDdfio_ZiGohApO81lZ14xdk9v9VuAdYkbg-Q/exec';
 const HAS_URL = /^https:\/\/script\.google\.com\/.+\/exec$/.test(GAS_URL.trim());
-const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 14, C: 20, Cbs: 10, Cd: 8,   // ASAT: hasil kalibrasi pada foto LJK contoh
+const DEF = { vmin: 17, vmax: 48, cancel: 50, pad: 10, bsMin: 14, bsT: 2.5, padBsT: 12, C: 20, Cbs: 10, Cd: 8,   // ASAT: hasil kalibrasi pada foto LJK contoh
   vmin2: 18, vmax2: 48, pad2: 15, padBs2: 8, bsMin2: 12, C2: 20 };                        // ASAS SMPN 2 Kragan (dikalibrasi pada 4 foto contoh)
 const S = {
   url: HAS_URL ? GAS_URL.trim() : LSg('ljk_url', ''), siswa: LSg('ljk_siswa', []), kunci: LSg('ljk_kunci', []), hasil: LSg('ljk_hasil', []),
@@ -126,10 +126,10 @@ $('#file').onchange = e => {
 };
 
 /* ===== Mesin OMR ===== */
-const TW = 300, TH = 660, BW = 300, BH = 360;   // ukuran hasil warp (tabel PG: 11 baris x 60px; B/S: 6 baris x 60px)
+const TW = 300, TH = 660, BW = 330, BH = 196;   // ukuran hasil warp (tabel PG: 11 baris x 60px; B/S: 6 baris x 60px)
 /* ===== Titik panduan: sudut tabel [KiriAtas, KananAtas, KananBawah, KiriBawah] sebagai pecahan bingkai kamera (3:4), dari LJK contoh ===== */
-const GUIDE = [[[163, 476], [315, 476], [315, 799], [163, 799]], [[325, 472], [479, 472], [479, 798], [325, 798]], [[488, 467], [645, 467], [645, 795], [488, 795]],
-  [[652, 462], [814, 462], [814, 793], [652, 793]], [[164, 871], [432, 871], [432, 1082], [164, 1082]]].map(t => t.map(([x, y]) => [x / 960, y / 1280]));
+const GUIDE = [[[166, 467], [319, 468], [318, 790], [166, 790]], [[333, 468], [481, 467], [482, 789], [334, 790]], [[496, 467], [645, 465], [647, 789], [498, 790]],
+  [[660, 465], [811, 462], [814, 789], [662, 790]], [[167, 875], [503, 873], [504, 1080], [163, 1082]]].map(t => t.map(([x, y]) => [x / 960, y / 1280]));
 const GUIDE_R = 0.055;   // radius pencarian di sekitar tiap titik (pecahan lebar gambar)
 function detectGuided(src) {   // cari sudut tabel yang sebenarnya HANYA di dalam radius tiap titik panduan
   const m = cv.imread(src), g0 = new cv.Mat(), g = new cv.Mat(), b = new cv.Mat(), bin = new cv.Mat(), hl = new cv.Mat(), vl = new cv.Mat(), grid = new cv.Mat(), closed = new cv.Mat();
@@ -213,37 +213,61 @@ function orderCorners(pts) {   // -> [Top-Left, Top-Right, Bottom-Right, Bottom-
 // binaryMat = topeng GARIS tabel (putih di latar hitam), lihat detect()
 function autoDetectTables(binaryMat, imgWidth, imgHeight, tplId) {
   if (tplId === 'asas') return autoDetectTablesAsas(binaryMat, imgWidth, imgHeight);   // ASAS: 4 tabel di pita y 22–78%
-  const imgArea = imgWidth * imgHeight, ks = Math.max(5, Math.round(imgWidth * 0.0085)) | 1;
-  const closed = new cv.Mat(), kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(ks, ks));
-  cv.morphologyEx(binaryMat, closed, cv.MORPH_CLOSE, kernel);          // 1. tambal garis tabel yang putus-putus
-  const contours = new cv.MatVector(), hierarchy = new cv.Mat();
-  cv.findContours(closed, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);  // hanya kontur terluar
-  const boxes = [];
-  for (let i = 0; i < contours.size(); i++) {
-    const cnt = contours.get(i), area = cv.contourArea(cnt);
-    if (area >= imgArea * 0.02 && area <= imgArea * 0.15) {            // 2. buang sel kecil (<2%) & bingkai kertas (>15%)
-      const rect = cv.boundingRect(cnt), ar = rect.width / rect.height;
-      if (rect.y >= imgHeight * 0.25 && ar >= 0.4 && ar <= 1.45) {     // 3. abaikan header (y<25%); 4. rasio tabel
-        const hull = new cv.Mat(), approx = new cv.Mat();
-        cv.convexHull(cnt, hull);                                      // coretan di luar garis tidak merusak bentuk
-        cv.approxPolyDP(hull, approx, 0.035 * cv.arcLength(hull, true), true);
-        if (approx.rows === 4) {
-          const pts = []; for (let j = 0; j < 4; j++) pts.push({ x: approx.data32S[j * 2], y: approx.data32S[j * 2 + 1] });
-          boxes.push({ rect, area, points: orderCorners(pts) });
+  return autoDetectTablesAsat(binaryMat, imgWidth, imgHeight);   // ASAT: 4 tabel PG (baris atas) + 1 tabel B/S
+}
+/* ASAT: 4 tabel PG/PGK sejajar di atas + tabel B/S di kiri-bawah. Penyesuaian untuk LJK dengan garis tebal pemisah di atas tabel B/S
+   (garis itu menyatu dengan tepi atas tabel -> dibuang dulu), kotak identitas yang mirip tabel, dan tepi kertas yang tertutup (RETR_LIST). */
+function pickAsat(pg, bs, W, H) {
+  if (pg.length < 4 || !bs.length) return null;
+  const P = pg.slice().sort((a, b) => b.area - a.area).slice(0, 6); let best = null;
+  for (let a = 0; a < P.length; a++) for (let b = a + 1; b < P.length; b++) for (let c = b + 1; c < P.length; c++) for (let d = c + 1; d < P.length; d++) {
+    const cb = [P[a], P[b], P[c], P[d]], ys = cb.map(t => t.rect.y);
+    if (Math.max(...ys) - Math.min(...ys) > 0.06 * H) continue;                                   // sejajar di baris atas
+    const s = cb.slice().sort((x, y) => x.rect.x - y.rect.x);
+    if (s.some((t, i) => i < 3 && t.rect.x + t.rect.width > s[i + 1].rect.x + 0.05 * t.rect.width)) continue;   // tidak saling tumpang tindih
+    const tot = cb.reduce((m, t) => m + t.area, 0); if (!best || tot > best.tot) best = { tot, s };
+  }
+  if (!best) return null;
+  const bottom = Math.max(...best.s.map(t => t.rect.y + t.rect.height));
+  const cand = bs.filter(t => t.rect.y > bottom - 0.02 * H && t.rect.x < best.s[1].rect.x);       // B/S di bawah & di kiri tabel ke-2
+  if (!cand.length) return null;
+  return [...best.s, cand.reduce((m, t) => t.area > m.area ? t : m)];
+}
+function autoDetectTablesAsat(binaryMat, imgWidth, imgHeight) {
+  const imgArea = imgWidth * imgHeight, kt = Math.max(4, Math.round(imgWidth * 0.0043));
+  const thick = new cv.Mat(), dil = new cv.Mat(), inv = new cv.Mat(), clean = new cv.Mat();
+  cv.morphologyEx(binaryMat, thick, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(kt, kt)));   // hanya garis TEBAL (pemisah bagian) yang lolos
+  cv.dilate(thick, dil, cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3)));
+  cv.bitwise_not(dil, inv); cv.bitwise_and(binaryMat, inv, clean);
+  thick.delete(); dil.delete(); inv.delete();
+  let result = null;
+  for (const f of [0.0085, 0.0039, 0.007]) {                                                       // kernel bawaan dulu, lalu yang lebih kecil
+    const ks = Math.max(5, Math.round(imgWidth * f)) | 1, closed = new cv.Mat(), kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(ks, ks));
+    cv.morphologyEx(clean, closed, cv.MORPH_CLOSE, kernel);
+    const contours = new cv.MatVector(), hierarchy = new cv.Mat(); cv.findContours(closed, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    const pg = [], bs = [];
+    for (let i = 0; i < contours.size(); i++) {
+      const cnt = contours.get(i), area = cv.contourArea(cnt);
+      if (area >= imgArea * 0.006 && area <= imgArea * 0.15) {
+        const rect = cv.boundingRect(cnt), ar = rect.width / rect.height;
+        if (rect.width <= imgWidth * 0.6 && rect.y >= imgHeight * 0.15 && ((ar >= 0.3 && ar <= 0.75) || (ar >= 0.9 && ar <= 2.4))) {
+          const hull = new cv.Mat(), approx = new cv.Mat();
+          cv.convexHull(cnt, hull); cv.approxPolyDP(hull, approx, 0.035 * cv.arcLength(hull, true), true);
+          if (approx.rows === 4 && cv.contourArea(approx) / (rect.width * rect.height) >= 0.6) {
+            const pts = []; for (let j = 0; j < 4; j++) pts.push({ x: approx.data32S[j * 2], y: approx.data32S[j * 2 + 1] });
+            const bx = { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, area, points: orderCorners(pts) };
+            (ar <= 0.75 ? pg : bs).push(bx);                                                       // tabel PG tinggi-sempit; B/S lebar
+          }
+          hull.delete(); approx.delete();
         }
-        hull.delete(); approx.delete();
       }
+      cnt.delete();
     }
-    cnt.delete();
+    closed.delete(); kernel.delete(); contours.delete(); hierarchy.delete();
+    result = pickAsat(pg, bs, imgWidth, imgHeight); if (result) break;
   }
-  closed.delete(); kernel.delete(); contours.delete(); hierarchy.delete();
-  if (boxes.length > 5) boxes.sort((a, b) => b.area - a.area).length = 5;   // kelebihan kandidat: ambil 5 terbesar
-  if (boxes.length === 5) {                                            // 5. urutkan: 4 tabel atas (kiri→kanan) + 1 tabel bawah
-    boxes.sort((a, b) => a.rect.y - b.rect.y);
-    const top4 = boxes.slice(0, 4).sort((a, b) => a.rect.x - b.rect.x);
-    return [...top4, boxes[4]];                                        // [1-10, 11-20, 21-30, 31-40, B/S]
-  }
-  return null;                                                         // belum 5 tabel -> fallback manual
+  clean.delete();
+  return result;                                                                                   // null -> editor sudut manual
 }
 /* ===== ASAS: pra-pemrosesan & deteksi 4 tabel ===== */
 function rotateCanvas(src, dir) {   // dir: 'cw' (90° searah jarum jam) | '180'
@@ -341,7 +365,7 @@ function finish(src, quads, keep, auto, ai) {
   openSheet(keep);
 }
 /* Geometri LJK (pecahan dari ukuran tabel hasil warp). Baris header tabel lebih pendek dari baris soal. */
-const GEO = { pg: { hdr: 0.072, row: 0.0928, no: 0.223 }, bs: { hdr: 0.214, row: 0.157, no: 0.2 } };
+const GEO = { pg: { hdr: 0.072, row: 0.0928, no: 0.223 }, bs: { re: [0.102, 0.275, 0.447, 0.644, 0.816, 0.990], ce: [0.236, 0.603, 1.0] } };   // B/S: batas baris & kolom terukur (baris tidak sama tinggi; hanya centang, tanpa huruf cetak)
 /* ===== Template LJK (multi-template) =====
    ASAT : 5 tabel (PG 1-10, 11-20, PGK 21-30, 31-40, B/S 41-45)
    ASAS : 4 tabel (PG 1-15, 16-30, 31-40, B/S 41-45) + Uraian Singkat (skor manual).
@@ -357,7 +381,7 @@ const TPLS = {
     hint: 'Cocokkan titik panduan dengan sudut kelima tabel, ketuk layar untuk fokus, lalu ambil foto. Titik bisa dimatikan lewat tombol di kiri atas.',
     guide: GUIDE,
     tables: [0, 1, 2, 3].map(t => ({ first: t * 10 + 1, n: 10, W: TW, H: TH, m: 4, kind: t < 2 ? 'PG' : 'PGK', geo: GEO.pg, cls: 'w-full' }))
-      .concat([{ first: 41, n: 5, W: BW, H: BH, m: 2, kind: 'BS', geo: GEO.bs, cls: 'col-span-2 w-1/2 mx-auto' }])
+      .concat([{ first: 41, n: 5, W: BW, H: BH, m: 2, kind: 'BS', geo: GEO.bs, cls: 'col-span-2 w-4/5 mx-auto' }])
   },
   asas: {
     id: 'asas', short: 'ASAS', label: 'ASAS SMPN 2 Kragan (20 PG + 20 PGK + 5 BS + Uraian)', n: 4, orient: true, uraian: true, maxPG: 20, maxPGK: 20, maxBS: 5,
@@ -378,7 +402,9 @@ const TPLS = {
 };
 TPLS.asas.tables[3].geo = { hdr: 1 / 6, row: 1 / 6, no: 1 / 3 };   // tabel B/S: 3 kolom sama lebar (NO | B | S)
 function cell(sp, r, c) {   // sp = spesifikasi tabel; r, c mulai dari 1 (di luar header & kolom No) -> pecahan 0..1
-  const g = sp.geo, cw = (1 - g.no) / sp.m;
+  const g = sp.geo;
+  if (g.re) return { x: g.ce[c - 1], y: g.re[r - 1], w: g.ce[c] - g.ce[c - 1], h: g.re[r] - g.re[r - 1] };   // batas eksplisit (tabel B/S ASAT)
+  const cw = (1 - g.no) / sp.m;
   return { x: g.no + (c - 1) * cw, y: g.hdr + (r - 1) * g.row, w: cw, h: g.row };
 }
 // Kepekatan tinta pada cincin (r 10–18 px) di sekeliling PUSAT HURUF (titik berat tinta di tengah sel) — tahan geser beberapa piksel
@@ -401,13 +427,12 @@ function readTable(o, sp, T, ans, act) {
     x = Math.max(0, Math.round(x)); y = Math.max(0, Math.round(y)); ww = Math.min(w - x, Math.round(ww)); hh = Math.min(h - y, Math.round(hh));
     const roi = th.roi(new cv.Rect(x, y, ww, hh)), v = cv.countNonZero(roi) / (ww * hh); roi.delete(); return v;
   };
-  const p = (asas ? (bs ? S.cfg.padBs2 : S.cfg.pad2) : S.cfg.pad) / 100;   // ASAS: padding 15% (PG) / 8% (B/S)
+  const p = (asas ? (bs ? S.cfg.padBs2 : S.cfg.pad2) : (bs ? S.cfg.padBsT : S.cfg.pad)) / 100;   // ASAS: padding 15% (PG) / 8% (B/S)
   for (let r = 1; r <= sp.n; r++) {
     const rt = [];
     for (let c = 1; c <= sp.m; c++) {
       const q = cell(sp, r, c);
-      if (bs && !asas) rt.push(ringInk(th, (q.x + q.w / 2) * w, (q.y + q.h / 2) * h));   // ASAT: lingkaran bolpoin di sekeliling huruf
-      else rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
+      rt.push(ratio((q.x + q.w * p) * w, (q.y + q.h * p) * h, q.w * (1 - 2 * p) * w, q.h * (1 - 2 * p) * h));
     }
     const no = sp.first + r - 1;
     const ty = bs ? 'BS' : T.type(no);   // tabel ASAS no. 16–30 memuat PG (16–20) & PGK (21–30)
@@ -429,7 +454,7 @@ function classify(rt, type, tplId) {
   }
   const mn = c.vmin / 100, mx = c.vmax / 100;
   if (type === 'BS') {   // lingkaran bolpoin: ambil huruf yang punya tanda
-    const i = rt[0] >= rt[1] ? 0 : 1; if (rt[i] >= c.bsMin / 100) sel = [L[i]];
+    const i = rt[0] >= rt[1] ? 0 : 1; if (rt[i] >= c.bsT / 100) sel = [L[i]];   // ASAT: centang/silang pada kolom BENAR atau SALAH
   } else {               // silang valid 17–48% (>48% = coretan ralat, diabaikan); PG maks. 1 jawaban, PGK maks. 2 (yang terpekat)
     const v = rt.map((r, i) => r >= mn && r <= mx ? i : -1).filter(i => i >= 0).sort((a, b) => rt[b] - rt[a]);
     sel = v.slice(0, type === 'PG' ? 1 : 2).map(i => L[i]).sort();
@@ -592,10 +617,11 @@ function draw(t) {
   }
 }
 function tap(e, t, c) {
-  const sp = TPLS[S.cur.tpl].tables[t], r0 = c.getBoundingClientRect(), g = sp.geo;
+  const sp = TPLS[S.cur.tpl].tables[t], r0 = c.getBoundingClientRect();
   const fx = (e.clientX - r0.left) / r0.width, fy = (e.clientY - r0.top) / r0.height;
-  const row = Math.floor((fy - g.hdr) / g.row) + 1, col = Math.floor((fx - g.no) / ((1 - g.no) / sp.m)) + 1;
-  if (row < 1 || row > sp.n || col < 1 || col > sp.m) return;
+  let row = 0, col = 0;   // sel yang tersentuh (mendukung batas baris/kolom eksplisit)
+  for (let r = 1; r <= sp.n; r++) for (let c2 = 1; c2 <= sp.m; c2++) { const q = cell(sp, r, c2); if (fx >= q.x && fx < q.x + q.w && fy >= q.y && fy < q.y + q.h) { row = r; col = c2 } }
+  if (!row) return;
   const a = S.cur.ans[sp.first + row - 1]; if (a.off) return;   // nomor tanpa kunci tidak bisa diubah
   const l = a.L[col - 1], i = a.sel.indexOf(l);
   if (a.type === 'PGK') { i >= 0 ? a.sel.splice(i, 1) : a.sel.push(l); a.sel.sort() } else a.sel = i >= 0 ? [] : [l];
@@ -1054,7 +1080,7 @@ async function pushKunci() {   // kirim perubahan kunci (simpan/hapus) ke Apps S
 /* ===== Nama guru ===== */
 $('#rGuru').value = S.guru; $('#rGuru').oninput = e => { S.guru = e.target.value; LSs('ljk_guru', S.guru) };
 
-const FIELDS = [['vmin', 'Silang valid min (%)'], ['vmax', 'Silang valid maks (%)'], ['cancel', 'Coretan ralat > (%)'], ['pad', 'Padding PG/PGK (%)'], ['bsMin', 'Lingkaran B/S min (%)'], ['C', 'Konstanta C baca PG'], ['Cbs', 'Konstanta C baca B/S'], ['Cd', 'Konstanta C deteksi tabel']];
+const FIELDS = [['vmin', 'Silang valid min (%)'], ['vmax', 'Silang valid maks (%)'], ['cancel', 'Coretan ralat > (%)'], ['pad', 'Padding PG/PGK (%)'], ['bsT', 'Centang B/S min (%)'], ['padBsT', 'Padding B/S (%)'], ['C', 'Konstanta C baca PG'], ['Cbs', 'Konstanta C baca B/S'], ['Cd', 'Konstanta C deteksi tabel']];
 const FIELDS2 = [['vmin2', 'Silang valid min (%)'], ['vmax2', 'Silang valid maks (%)'], ['pad2', 'Padding PG (%)'], ['padBs2', 'Padding B/S (%)'], ['bsMin2', 'Tanda B/S min (%)'], ['C2', 'Konstanta C baca']];
 function renderSet() {
   $('#url').value = S.url;
