@@ -187,7 +187,7 @@ function drawGuide() {
 }
 $('#btnGuide').onclick = () => { S.guide = !S.guide; LSs('ljk_guide', S.guide); drawGuide(); toast(S.guide ? 'Titik panduan aktif — cocokkan dengan sudut tabel' : 'Titik panduan dimatikan', 'info') };
 function run(src, guided) {
-  if (S.mode === 'ai') return runAI(src);   // Mode Cerdas AI: tanpa OpenCV
+  if (S.mode === 'ai') return aiCapture(src);   // Mode Cerdas AI: foto 1-2 halaman, tanpa OpenCV
   if (!S.cv) return toast('OpenCV masih dimuat, tunggu sebentar…', 'warn');
   $('#busy').classList.remove('hidden');
   setTimeout(() => {
@@ -483,6 +483,8 @@ function applyMode() {
   const ai = S.mode === 'ai';
   $$('[data-mode]').forEach(b => { const on = b.dataset.mode === S.mode; b.classList.toggle('bg-white', on); b.classList.toggle('shadow', on); b.classList.toggle('text-indigo-600', on); b.classList.toggle('text-slate-500', !on) });
   const ab = $('#aiBox'); if (ab) ab.classList.toggle('hidden', !ai);
+  const tw = $('#tplWrap'); if (tw) tw.classList.toggle('hidden', ai);   // AI tidak memakai template/OpenCV
+  if (!ai && S.aiPend) { S.aiPend = null; aiStageDraw() }
   if (!ai || !ab) return;
   $('#aiCensor').checked = !!S.aiCensor; $('#aiRubrik').value = S.rubrik[S.exam] || ''; $('#aiMaks').value = S.essayMax[S.exam] || '';
 }
@@ -494,33 +496,50 @@ if ($('#aiCensor')) {
 }
 const setBusy = t => { const b = $('#busy'); b.textContent = t || 'Memproses…'; b.classList.toggle('hidden', !t) };
 function cropTop(c, f) { const y = Math.round(c.height * f), o = document.createElement('canvas'); o.width = c.width; o.height = c.height - y; o.getContext('2d').drawImage(c, 0, y, c.width, o.height, 0, 0, c.width, o.height); return o }
-function compressJpeg(c) {   // lebar maks 1200px, JPEG 0,8
-  const k = Math.min(1, 1200 / c.width), o = document.createElement('canvas'); o.width = Math.round(c.width * k); o.height = Math.round(c.height * k);
+function compressJpeg(c, mw, q) {   // default lebar maks 1200px, JPEG 0,8
+  const k = Math.min(1, (mw || 1200) / c.width), o = document.createElement('canvas'); o.width = Math.round(c.width * k); o.height = Math.round(c.height * k);
   const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height);
-  return { canvas: o, b64: o.toDataURL('image/jpeg', 0.8).split(',')[1] };
+  return { canvas: o, b64: o.toDataURL('image/jpeg', q || 0.8).split(',')[1] };
 }
-async function runAI(src) {
+/* ---- Alur foto 1-2 halaman ---- */
+function aiCapture(src) {   // dipanggil tiap kali foto diambil/diunggah pada Mode Cerdas AI
+  const P = S.aiPend;
+  if (P && P.waiting2) { P.p2 = src; P.waiting2 = false; aiStageDraw(); return runAI() }   // foto berikutnya = Halaman 2 -> langsung proses
+  S.aiPend = { p1: src, p2: null, waiting2: false }; aiStageDraw();
+}
+function thumbTo(el, src) { const h = 96, k = h / src.height; el.height = h; el.width = Math.max(1, Math.round(src.width * k)); el.getContext('2d').drawImage(src, 0, 0, el.width, h) }
+function aiStageDraw() {
+  const st = $('#aiStage'), P = S.aiPend; if (!st) return;
+  st.classList.toggle('hidden', !P); if (!P) return;
+  thumbTo($('#aiTh1'), P.p1); $('#aiTh2Box').classList.toggle('hidden', !P.p2); if (P.p2) thumbTo($('#aiTh2'), P.p2);
+  $('#aiStageMsg').textContent = P.waiting2 ? 'Sekarang foto / unggah Halaman 2 (sisi belakang kertas) — otomatis diproses setelahnya.' : 'Halaman 1 siap. Tambahkan halaman belakang bila uraian bersambung ke sana.';
+  $('#aiAdd2').classList.toggle('hidden', P.waiting2);
+  $('#aiGo').textContent = P.waiting2 ? 'Batal Halaman 2 — proses 1 halaman saja' : 'Langsung Proses 1 Halaman';
+}
+if ($('#aiAdd2')) {
+  $('#aiAdd2').onclick = () => { if (S.aiPend) { S.aiPend.waiting2 = true; aiStageDraw() } };
+  $('#aiGo').onclick = () => { if (S.aiPend) { S.aiPend.waiting2 = false; runAI() } };
+  $('#aiCancelStage').onclick = () => { S.aiPend = null; aiStageDraw() };
+}
+async function runAI() {
+  const P = S.aiPend; if (!P) return;
   if (!S.url) return toast('URL Web App belum diatur (menu Pengaturan)', 'warn');
   if (!navigator.onLine) return toast('Mode Cerdas AI butuh internet — pakai Mode Cepat (offline)', 'warn');
   const ks = S.kunci.filter(k => k.ID_Ujian === S.exam);
   if (!ks.length) return toast('Isi dulu kunci jawaban ujian ini di tab Kunci, lalu pindai lagi', 'err');
   setBusy('AI sedang membaca jawaban & tulisan tangan…');
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 120000);
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 150000);
   try {
-    let c0 = src.width > src.height ? rotateCanvas(src, 'cw') : src;   // foto tertidur ditegakkan
-    const T = TPLS[S.tpl]; let q = null;
-    if (S.cv) {   // OpenCV (lokal, tanpa kirim apa pun) hanya untuk memotong tabel & menentukan posisi sel — jawaban dari AI ditumpuk di atasnya
-      try { q = detect(c0, T.id); if (!q && T.orient) { const r = rotateCanvas(c0, '180'), q2 = detect(r, T.id); if (q2) { c0 = r; q = q2 } } } catch (e) { console.warn(e) }
-    }
-    const c = S.aiCensor ? cropTop(c0, 0.2) : c0;                      // privasi: buang 20% atas (kop & identitas) HANYA pada gambar yang dikirim
-    const img = compressJpeg(c), em = +(S.essayMax[S.exam] || 0);
-    const payload = { action: 'ai_grade', id_ujian: S.exam, imageBase64: img.b64,
+    const up = c => c.width > c.height ? rotateCanvas(c, 'cw') : c;   // foto tertidur ditegakkan
+    let c1 = up(P.p1); if (S.aiCensor) c1 = cropTop(c1, 0.2);          // privasi: 20% atas hanya pada Halaman 1 (kop & identitas)
+    const i1 = compressJpeg(c1, 1300, 0.82), i2 = P.p2 ? compressJpeg(up(P.p2), 1300, 0.82) : null, em = +(S.essayMax[S.exam] || 0);
+    const payload = { action: 'ai_grade', id_ujian: S.exam, imagesBase64: i2 ? [i1.b64, i2.b64] : [i1.b64],
       kunciJawaban: { soal: ks.map(k => ({ no: +k.Nomor_Soal, tipe: k.Tipe_Soal, kunci: String(k.Kunci), bobot: num(k.Bobot) || 1 })), uraian: { rubrik: (S.rubrik[S.exam] || '').trim(), maks: em } } };
     let j; try { j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload), signal: ctl.signal }) }
-    catch (e) { throw new Error(ctl.signal.aborted ? 'AI terlalu lama merespons (>2 menit) — coba lagi' : e.message) }
-    if (q) { finish(c0, q, false, q, j.result); fillAiIdentity(j.result) }   // tampilan sama dengan Mode Cepat
-    else { toast('Tabel LJK tidak terdeteksi (pilih template yang sesuai) — jawaban tampil sebagai daftar', 'warn'); showAi(img.canvas, j.result, ks) }
-  } catch (e) { console.error(e); toast('AI gagal: ' + e.message, 'err') }
+    catch (e) { throw new Error(ctl.signal.aborted ? 'AI terlalu lama merespons (>2,5 menit) — coba lagi' : e.message) }
+    S.aiPend = null; aiStageDraw();
+    showAi(i1.canvas, j.result, ks, i2 && i2.canvas);
+  } catch (e) { console.error(e); toast('AI gagal: ' + e.message + ' — foto tetap tersimpan, tekan proses lagi', 'err') }   // aiPend dipertahankan agar bisa dicoba ulang
   clearTimeout(tm); setBusy('');
 }
 function applyAi(ans, res) {   // timpa jawaban hasil baca OpenCV dengan jawaban AI (nomor tanpa kunci tetap nonaktif)
@@ -528,22 +547,103 @@ function applyAi(ans, res) {   // timpa jawaban hasil baca OpenCV dengan jawaban
   Object.keys(ans).forEach(k => { const a = ans[k]; if (a.off) return; const r = m[k]; a.sel = r ? r.sel.filter(x => a.L.includes(x)) : []; a.doubt = !!(r && r.ragu) });
 }
 function fillAiIdentity(res) {
-  const id = res.identitas || {}, u = res.uraian || {}, em = +(S.essayMax[S.exam] || 0);
+  const id = res.identitas || {}, u = res.uraian || {}, em = +(S.essayMax[S.exam] || 0), dua = !!(S.cur && S.cur.bg2);
   $('#nama').value = id.nama || ''; $('#kelas').value = id.kelas || '';
   $('#nopes').value = id.nomor_peserta || ''; $('#nopes').oninput();   // bila ada di Master_Siswa, nama & kelas diisi dari master
   $('#essayIn').value = String(em > 0 ? Math.min(em, u.skor || 0) : (u.skor || 0));
   const nt = $('#aiNote');
-  if (nt) { nt.classList.remove('hidden'); nt.innerHTML = `<b>Catatan AI</b> — periksa sebelum menyimpan.` + (u.dinilai ? `<br><b>Uraian:</b> ${esc(u.alasan || '-')}<br><span class="text-slate-400">Terbaca: ${esc(u.tulisan_siswa || '-')}</span>` : `<br>${esc(u.alasan || 'Uraian tidak dinilai (rubrik/skor maks belum diisi).')}`) + (res.catatan ? `<br>${esc(res.catatan)}` : '') + `<br><span class="text-amber-600">Bingkai/huruf kuning = AI ragu atau kosong — cek di foto.</span>`; }
+  if (nt) {
+    nt.classList.remove('hidden');
+    nt.innerHTML = `<b>Catatan AI</b> — periksa sebelum menyimpan.` + (res.catatan ? `<br>${esc(res.catatan)}` : '')
+      + `<br><span class="text-amber-700">Sel kuning = AI ragu/kosong; klik sel pada grid untuk mengoreksi.</span>`
+      + (u.dinilai ? `<div class="mt-2 font-bold">Transkripsi tulisan tangan${dua ? ' (Halaman 1 + 2)' : ''}</div><div class="mt-1 p-2 bg-white/80 rounded-lg whitespace-pre-wrap max-h-44 overflow-auto text-slate-700">${esc(u.tulisan_siswa || '-')}</div><div class="mt-2"><b>Alasan penilaian:</b> ${esc(u.alasan || '-')}</div>`
+        : `<br>${esc(u.alasan || 'Uraian tidak dinilai (rubrik/skor maks belum diisi).')}`);
+  }
   recalc();
 }
-function showAi(canvas, res, ks) {   // cadangan bila tabel tak terdeteksi: daftar jawaban berlatar foto
-  const map = {}, ans = {}; (res.jawaban || []).forEach(a => map[a.no] = a);
+function aiBlocks(lay) {   // layout hasil AI -> blok yang bisa digeser; nomor awal dari AI, cadangan: dari judul / berurutan
+  let nxt = 1;
+  return (lay || []).map(b => { const m = /(\d+)/.exec(b.judul || ''), n0 = b.nomor_awal || (m ? +m[1] : nxt); nxt = n0 + b.baris;
+    return { judul: b.judul || '', rows: b.baris, cols: b.kolom, opsi: b.opsi.slice(), no0: n0, no00: n0, box: b.box.slice(), box0: b.box.slice() } });
+}
+function showAi(canvas, res, ks, canvas2) {
+  const map = {}, ans = {}, lay = res.layout_tabel || []; (res.jawaban || []).forEach(a => map[a.no] = a);
+  const hasE = lay.some(b => (b.opsi || []).includes('E'));
   ks.forEach(k => {
-    const no = +k.Nomor_Soal, type = k.Tipe_Soal, L = type === 'BS' ? ['B', 'S'] : ['A', 'B', 'C', 'D'], r = map[no];
+    const no = +k.Nomor_Soal, type = k.Tipe_Soal, L = type === 'BS' ? ['B', 'S'] : (hasE ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D']), r = map[no];
     ans[no] = { sel: r ? r.sel.filter(x => L.includes(x)) : [], doubt: !!(r && r.ragu), rt: [], type, L };
   });
-  S.cur = { src: canvas, quads: [], ans, bases: [], tpl: S.tpl, ai: res, uraian: true, auto: null, bg: canvas.toDataURL('image/jpeg', 0.7) };
+  S.cur = { src: canvas, quads: [], ans, bases: [], tpl: S.tpl, ai: res, uraian: true, auto: null, bg: canvas.toDataURL('image/jpeg', 0.82), bg2: canvas2 ? canvas2.toDataURL('image/jpeg', 0.82) : '', blocks: aiBlocks(lay), az: { zoom: 1, page: 1, grid: true, sel: 0 } };
+  if (!S.cur.blocks.length) toast('AI tidak melaporkan letak tabel — jawaban tampil sebagai daftar', 'warn');
   openSheet(false); fillAiIdentity(res);
+}
+/* ---- Panel verifikasi visual: foto asli + grid interaktif transparan ---- */
+function renderAiOverlay() {
+  const box = $('#tables'), C = S.cur, A = C.az; box.className = 'block'; box.onclick = null; box.style.backgroundImage = '';
+  const bt = 'px-2 py-1 rounded-lg border text-[11px] font-bold';
+  box.innerHTML = `<div class="bg-white rounded-2xl shadow-sm p-2 space-y-2">
+    <div class="flex flex-wrap items-center gap-1">
+      ${C.bg2 ? `<button type="button" data-ap="1" class="${bt}">Hal. 1 (grid)</button><button type="button" data-ap="2" class="${bt}">Hal. 2 (foto)</button><span class="w-1"></span>` : ''}
+      ${[1, 2, 3].map(z => `<button type="button" data-az="${z}" class="${bt}">${z}×</button>`).join('')}
+      <label class="ml-auto flex items-center gap-1 text-[11px] font-semibold text-slate-500"><input id="aiShowGrid" type="checkbox" ${A.grid ? 'checked' : ''}>Grid</label>
+    </div>
+    <div id="aiScroll" class="overflow-auto rounded-xl border border-slate-200 bg-slate-100" style="max-height:62vh;-webkit-overflow-scrolling:touch">
+      <div id="aiWrap" class="relative" style="width:${A.zoom * 100}%"><img id="aiImg" alt="Foto LJK" class="block w-full select-none" draggable="false"><div id="aiLayer" class="absolute inset-0"></div></div>
+    </div>
+    <div class="text-[11px] font-bold text-slate-500">PENYESUAI GRID (bila tidak pas dengan foto)</div>
+    <div class="flex items-center gap-1.5"><select id="aiBlk" class="inp text-xs flex-1"></select><label class="text-[11px] text-slate-500">No. awal</label><input id="aiNo0" type="number" min="1" max="99" class="inp text-xs w-16"></div>
+    <div id="aiAdj" class="grid grid-cols-5 gap-1 text-[11px] font-bold">
+      ${[['l', '◀'], ['u', '▲'], ['d', '▼'], ['r', '▶'], ['reset', 'Reset']].map(([k, t]) => `<button type="button" data-adj="${k}" class="py-2 rounded-lg bg-slate-100 text-slate-700 active:bg-slate-200">${t}</button>`).join('')}
+      ${[['w-', 'Lebar −'], ['w+', 'Lebar +'], ['h-', 'Tinggi −'], ['h+', 'Tinggi +']].map(([k, t]) => `<button type="button" data-adj="${k}" class="py-2 rounded-lg bg-slate-100 text-slate-700 active:bg-slate-200 ${k === 'w-' ? 'col-start-1' : ''}" style="grid-column:span 1">${t}</button>`).join('')}
+    </div></div>`;
+  $('#aiBlk').innerHTML = C.blocks.map((b, i) => `<option value="${i}">${i + 1}. ${esc(b.judul || 'Blok')} (${b.rows}×${b.cols})</option>`).join('');
+  const sync = () => { const b = C.blocks[A.sel]; $('#aiBlk').value = A.sel; $('#aiNo0').value = b.no0 };
+  const view = () => {
+    $('#aiImg').src = A.page === 2 && C.bg2 ? C.bg2 : C.bg; $('#aiWrap').style.width = A.zoom * 100 + '%';
+    $$('[data-ap]').forEach(b => b.classList.toggle('bg-indigo-600', +b.dataset.ap === A.page)), $$('[data-ap]').forEach(b => b.classList.toggle('text-white', +b.dataset.ap === A.page));
+    $$('[data-az]').forEach(b => { const on = +b.dataset.az === A.zoom; b.classList.toggle('bg-indigo-600', on); b.classList.toggle('text-white', on) });
+    aiPaint();
+  };
+  $$('[data-ap]').forEach(b => b.onclick = () => { A.page = +b.dataset.ap; view() });
+  $$('[data-az]').forEach(b => b.onclick = () => { A.zoom = +b.dataset.az; view() });
+  $('#aiShowGrid').onchange = e => { A.grid = e.target.checked; aiPaint() };
+  $('#aiBlk').onchange = e => { A.sel = +e.target.value; sync(); aiPaint() };
+  $('#aiNo0').onchange = e => { C.blocks[A.sel].no0 = Math.max(1, Math.round(+e.target.value) || 1); aiPaint(); recalc() };
+  const step = act => {   // geser / ubah ukuran blok (satuan 0–1000 dari lebar/tinggi foto)
+    const b = C.blocks[A.sel]; if (!b) return; const s = 2; let [y0, x0, y1, x1] = b.box;
+    if (act === 'reset') { b.box = b.box0.slice(); b.no0 = b.no00; sync(); return aiPaint() }
+    if (act === 'l') { x0 -= s; x1 -= s } else if (act === 'r') { x0 += s; x1 += s } else if (act === 'u') { y0 -= s; y1 -= s } else if (act === 'd') { y0 += s; y1 += s }
+    else if (act === 'w+') { x0 -= s; x1 += s } else if (act === 'w-') { if (x1 - x0 > 40) { x0 += s; x1 -= s } }
+    else if (act === 'h+') { y0 -= s; y1 += s } else if (act === 'h-') { if (y1 - y0 > 40) { y0 += s; y1 -= s } }
+    const cl = v => Math.max(0, Math.min(1000, v)); b.box = [cl(y0), cl(x0), cl(y1), cl(x1)]; aiPaint();
+  };
+  const adj = $('#aiAdj'); let t1 = 0, t2 = 0; const stop = () => { clearTimeout(t1); clearInterval(t2) };
+  adj.onpointerdown = e => { const b = e.target.closest('[data-adj]'); if (!b) return; e.preventDefault(); const a = b.dataset.adj; step(a); if (a !== 'reset') t1 = setTimeout(() => { t2 = setInterval(() => step(a), 70) }, 350) };   // tahan = geser terus
+  adj.onpointerup = adj.onpointerleave = adj.onpointercancel = stop;
+  $('#aiLayer').onclick = e => {   // klik sel = tambah / ganti / batalkan jawaban
+    const b = e.target.closest('button[data-b]'); if (!b) return;
+    const blk = C.blocks[+b.dataset.b], no = blk.no0 + +b.dataset.r, o = blk.opsi[+b.dataset.c], a = C.ans[no]; if (!a || a.off) return;
+    const i = a.sel.indexOf(o);
+    if (a.type === 'PGK') { i >= 0 ? a.sel.splice(i, 1) : a.sel.push(o); a.sel.sort() } else a.sel = i >= 0 ? [] : [o];
+    a.doubt = false; aiPaint(); recalc();
+  };
+  sync(); view();
+}
+function aiPaint() {
+  const C = S.cur, L = $('#aiLayer'); if (!L || !C.blocks) return;
+  L.style.display = (C.az.grid && C.az.page === 1) ? '' : 'none';
+  L.innerHTML = C.blocks.map((b, bi) => {
+    const [y0, x0, y1, x1] = b.box; let cells = '';
+    for (let r = 0; r < b.rows; r++) {
+      const a = C.ans[b.no0 + r], off = !a || a.off, dbt = !off && a.doubt;
+      for (let c = 0; c < b.cols; c++) {
+        const on = !off && a.sel.includes(b.opsi[c]);
+        const bg = off ? 'rgba(100,116,139,.10)' : on ? (dbt ? 'rgba(245,158,11,.45)' : 'rgba(16,185,129,.35)') : dbt ? 'rgba(245,158,11,.16)' : 'transparent';
+        cells += `<button type="button" class="p-0 m-0 border-0" data-b="${bi}" data-r="${r}" data-c="${c}" ${off ? 'disabled' : ''} style="background:${bg};box-shadow:inset 0 0 0 .5px rgba(79,70,229,.55)"></button>`;
+      }
+    }
+    return `<div style="position:absolute;left:${x0 / 10}%;top:${y0 / 10}%;width:${(x1 - x0) / 10}%;height:${(y1 - y0) / 10}%;display:grid;grid-template-columns:repeat(${b.cols},1fr);grid-template-rows:repeat(${b.rows},1fr);${bi === C.az.sel ? 'outline:2px dashed #4F46E5;outline-offset:1px;' : ''}">${cells}</div>`;
+  }).join('');
 }
 function viewPhoto() {   // foto LJK layar penuh (gulir untuk menggeser)
   const o = document.createElement('div'); o.className = 'fixed inset-0 z-[80] bg-black overflow-auto';
@@ -577,6 +677,8 @@ function openSheet(keep) {
   if (!keep) { ['#nopes', '#nama', '#kelas'].forEach(i => $(i).value = ''); $('#lookup').textContent = ''; $('#essayIn').value = '0' }   // 'keep': proses ulang dari editor sudut, isian guru dipertahankan
   $('#essayBox').classList.toggle('hidden', !S.cur.uraian); $('#btnMan').classList.toggle('hidden', !!(S.cur.ai && !S.cur.quads.length));
   const nt = $('#aiNote'); if (nt && !S.cur.ai) nt.classList.add('hidden');
+  const pb = $('#prevBox'); if (pb) pb.classList.toggle('hidden', !!S.cur.ai);   // mode AI: foto sudah ada di panel grid
+  const sv = $('#btnSave'); if (sv && sv.lastChild && sv.lastChild.nodeType === 3) sv.lastChild.textContent = S.cur.ai ? 'Simpan Hasil & Kirim ke Sheets' : 'Simpan';
   drawPrev(); recalc(); $('#sheet').classList.remove('translate-y-full'); icons();
 }
 function closeSheet() { $('#sheet').classList.add('translate-y-full') }
@@ -595,7 +697,10 @@ function drawPrev() {   // pratinjau foto: hanya area tabel, garis tipis + titik
 }
 function renderTables() {
   const box = $('#tables'), T = TPLS[S.cur.tpl]; box.innerHTML = '';
-  if (S.cur.ai && !S.cur.bases.length) { box.className = 'grid grid-cols-2 gap-2'; return renderAiGrid() }
+  if (S.cur.ai) {   // Mode AI: foto asli + grid transparan (cadangan: daftar jawaban bila AI tak melaporkan letak tabel)
+    if (S.cur.blocks && S.cur.blocks.length) return renderAiOverlay();
+    box.className = 'grid grid-cols-2 gap-2'; return renderAiGrid()
+  }
   box.className = 'grid grid-cols-2 gap-2'; box.onclick = null; box.style.backgroundImage = '';
   S.cur.bases.forEach((b, t) => {
     const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
@@ -799,7 +904,7 @@ function fillTpl() {
   const opts = Object.values(TPLS).map(t => `<option value="${t.id}">${esc(t.label)}</option>`).join('');
   $$('.tplSel,.tplOpt').forEach(s => { if (s.dataset.f !== '1') { s.innerHTML = opts; s.dataset.f = '1' } });
   $$('.tplSel').forEach(s => { s.value = S.tpl; s.onchange = () => setTpl(s.value) });
-  $('#camHint').textContent = S.mode === 'ai' ? 'Mode Cerdas AI: isi dulu kunci di tab Kunci & pilih template LJK yang sesuai (dipakai untuk memotong tabel). Foto seluruh LJK dengan tulisan jelas & cahaya cukup, lalu ambil foto atau unggah.' : TPLS[S.tpl].hint; drawGuide(); applyMode();
+  $('#camHint').textContent = S.mode === 'ai' ? 'Mode Cerdas AI: isi dulu kunci di tab Kunci. Foto Halaman 1 (depan) dengan tulisan jelas & cahaya cukup, lalu pilih tambah Halaman 2 (balik kertas) atau langsung proses.' : TPLS[S.tpl].hint; drawGuide(); applyMode();
 }
 function setTpl(id) {
   if (!TPLS[id]) return;
