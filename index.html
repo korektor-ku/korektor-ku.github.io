@@ -85,7 +85,19 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
       <label class="flex items-start gap-2 text-xs text-slate-600"><input id="aiCensor" type="checkbox" class="mt-0.5 accent-indigo-600"><span>Sensor/Potong Kop Nama sebelum kirim ke AI <span class="text-slate-400">(memotong 20% bagian atas demi privasi; nama &amp; no. tes tidak akan terbaca AI)</span></span></label>
       <div><label for="aiRubrik" class="text-[11px] font-bold text-slate-500">RUBRIK / KUNCI URAIAN SINGKAT</label><textarea id="aiRubrik" rows="3" class="inp mt-1 text-sm" placeholder="Contoh: Skor penuh bila menyebut …; setengah bila hanya menyebut …"></textarea></div>
       <div><label for="aiMaks" class="text-[11px] font-bold text-slate-500">SKOR MAKS URAIAN</label><input id="aiMaks" type="text" inputmode="decimal" class="inp mt-1" placeholder="mis. 10"></div>
-      <p class="text-[11px] text-slate-400">Foto dikecilkan (maks. 1200px, JPEG 80%) lalu dikirim lewat Apps Script ke Gemini. Butuh internet; hasil selalu Anda periksa dulu sebelum disimpan.</p>
+      <p class="text-[11px] text-slate-400">Foto dikecilkan (maks. 1300px, JPEG 82%) lalu dikirim lewat Apps Script ke Gemini. Butuh internet; hasil selalu Anda periksa dulu sebelum disimpan.</p>
+    </div>
+    <div id="aiStage" class="hidden mb-3 bg-white rounded-2xl shadow-sm p-3">
+      <div class="flex gap-2 items-start">
+        <div class="text-center shrink-0"><canvas id="aiTh1" class="h-24 rounded-lg border border-slate-200"></canvas><div class="text-[10px] text-slate-400 mt-0.5">Halaman 1</div></div>
+        <div id="aiTh2Box" class="hidden text-center shrink-0"><canvas id="aiTh2" class="h-24 rounded-lg border border-slate-200"></canvas><div class="text-[10px] text-slate-400 mt-0.5">Halaman 2</div></div>
+        <div class="flex-1 min-w-0 space-y-1.5">
+          <p id="aiStageMsg" class="text-xs text-slate-600"></p>
+          <button id="aiAdd2" type="button" class="btn bg-indigo-600 text-white text-xs w-full py-2 leading-tight">+ Tambah Foto Halaman 2 (Balik Kertas)</button>
+          <button id="aiGo" type="button" class="btn bg-emerald-500 text-white text-xs w-full py-2 leading-tight">Langsung Proses 1 Halaman</button>
+          <button id="aiCancelStage" type="button" class="text-[11px] text-slate-400 underline w-full">Batal / ulangi foto</button>
+        </div>
+      </div>
     </div>
     <div class="mb-3"><label class="text-xs font-bold text-slate-500">UJIAN AKTIF</label><select class="examSel inp mt-1"></select></div>
     <div id="tplWrap" class="mb-3"><label class="text-xs font-bold text-slate-500">PILIH TEMPLATE LJK</label><select class="tplSel inp mt-1"></select></div>
@@ -202,7 +214,7 @@ body{background:#F8FAFC;font-family:'Plus Jakarta Sans',sans-serif;-webkit-tap-h
       
       <span class="text-slate-400 self-center">Ketuk kotak untuk koreksi</span>
     </div>
-    <div class="bg-white rounded-2xl shadow-sm p-2">
+    <div id="prevBox" class="bg-white rounded-2xl shadow-sm p-2">
       <canvas id="prev" class="w-full max-h-56 object-contain rounded-xl cursor-pointer"></canvas>
       <p class="text-[11px] text-slate-400 text-center mt-1">Garis &amp; titik hijau = sudut tabel hasil deteksi. Ketuk foto untuk memperbesar (mode AI) atau “Atur Sudut” untuk menggeser titik (mode OpenCV).</p>
     </div>
