@@ -511,13 +511,33 @@ function compressJpeg(c, mw, q) {   // default lebar maks 1200px, JPEG 0,8
   const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height);
   return { canvas: o, b64: o.toDataURL('image/jpeg', q || 0.8).split(',')[1] };
 }
+/* ---- Rubrik / kunci uraian dari GAMBAR: AI membaca lalu mengisi kolom rubrik (bisa diedit) ---- */
+if ($('#aiRubrikImg')) $('#aiRubrikImg').onchange = async e => {
+  const files = [...e.target.files].slice(0, 3); e.target.value = ''; if (!files.length) return;
+  const st = $('#aiRubrikSt');
+  if (!S.url) return toast('URL Web App belum diatur (menu Pengaturan)', 'warn');
+  if (!navigator.onLine) return toast('Membaca rubrik dari gambar butuh internet', 'warn');
+  st.textContent = 'AI sedang membaca rubrik dari gambar…'; st.className = 'text-[11px] text-indigo-600 mt-1';
+  try {
+    const imgs = []; for (const f of files) imgs.push(compressJpeg(await blobToCanvas(f), 1400, 0.82).b64);
+    const j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'ai_rubrik', imagesBase64: imgs }) });
+    const r = j.result, cur = (S.rubrik[S.exam] || '').trim();
+    S.rubrik[S.exam] = cur ? cur + '\n\n' + r.rubrik : r.rubrik; $('#aiRubrik').value = S.rubrik[S.exam];
+    if (r.skor_maks > 0 && !(+S.essayMax[S.exam] > 0)) { S.essayMax[S.exam] = r.skor_maks; $('#aiMaks').value = r.skor_maks }   // skor maks hanya diisi bila belum diatur
+    save(); st.className = 'text-[11px] text-emerald-600 mt-1';
+    st.textContent = `✔ Rubrik terbaca${r.skor_maks ? ` · skor maks terdeteksi ${r.skor_maks}` : ''}${cur ? ' (ditambahkan di bawah rubrik sebelumnya)' : ''}. Periksa & edit bila perlu.` + (r.catatan ? ' Catatan AI: ' + r.catatan : '');
+  } catch (err) { console.error(err); st.className = 'text-[11px] text-rose-600 mt-1'; st.textContent = 'Gagal membaca rubrik: ' + err.message }
+};
 /* ---- Alur foto 1-2 halaman ---- */
 function aiCapture(src) {   // dipanggil tiap kali foto diambil/diunggah pada Mode Cerdas AI
   const P = S.aiPend;
   if (P && P.waiting2) { P.p2 = src; P.waiting2 = false; aiStageDraw(); return runAI() }   // foto berikutnya = Halaman 2 -> langsung proses
   S.aiPend = { p1: src, p2: null, waiting2: false }; aiStageDraw();
 }
-function thumbTo(el, src) { const h = 96, k = h / src.height; el.height = h; el.width = Math.max(1, Math.round(src.width * k)); el.getContext('2d').drawImage(src, 0, 0, el.width, h) }
+function thumbTo(el, src) {   // kotak maks. 80x96 px: foto landscape/2 halaman tidak boleh melebarkan halaman
+  const k = Math.min(96 / src.height, 80 / src.width); el.height = Math.max(1, Math.round(src.height * k)); el.width = Math.max(1, Math.round(src.width * k));
+  el.style.width = el.width + 'px'; el.style.height = el.height + 'px'; el.getContext('2d').drawImage(src, 0, 0, el.width, el.height);
+}
 function aiStageDraw() {
   const st = $('#aiStage'), P = S.aiPend; if (!st) return;
   st.classList.toggle('hidden', !P); if (!P) return;
@@ -732,10 +752,10 @@ function renderAiGrid() {
   list.style.gridAutoFlow = 'column'; list.style.gridTemplateRows = `repeat(${Math.max(1, Math.ceil(nos.length / 2))}, auto)`;   // urut NOMOR KE BAWAH: kolom kiri 1…n/2, kolom kanan sisanya
   nos.forEach(no => {
     const a = S.cur.ans[no], row = document.createElement('div');
-    row.className = 'flex items-center gap-1 bg-white/80 backdrop-blur-[1px] rounded-xl border border-slate-200 px-1.5 py-1';
-    row.innerHTML = `<span class="w-6 text-[11px] font-bold text-slate-500 text-right">${no}</span>` + a.L.map(l => {
+    row.className = 'flex items-center gap-1 min-w-0 bg-white/80 backdrop-blur-[1px] rounded-xl border border-slate-200 px-1 py-1';
+    row.innerHTML = `<span class="w-5 shrink-0 text-[11px] font-bold text-slate-500 text-right">${no}</span>` + a.L.map(l => {
       const on = a.sel.includes(l);
-      return `<button type="button" data-no="${no}" data-l="${l}" class="w-7 h-7 rounded-lg text-xs font-bold ${on ? 'bg-emerald-500 text-white' : a.doubt && !a.sel.length ? 'bg-amber-100 text-amber-700' : 'bg-white/90 text-slate-500 border border-slate-200'}">${l}</button>`;
+      return `<button type="button" data-no="${no}" data-l="${l}" class="flex-1 min-w-0 max-w-[30px] h-7 rounded-lg text-xs font-bold ${on ? 'bg-emerald-500 text-white' : a.doubt && !a.sel.length ? 'bg-amber-100 text-amber-700' : 'bg-white/90 text-slate-500 border border-slate-200'}">${l}</button>`;
     }).join('');
     list.append(row);
   });
