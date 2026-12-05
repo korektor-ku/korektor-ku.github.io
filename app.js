@@ -188,6 +188,7 @@ function drawGuide() {
 $('#btnGuide').onclick = () => { S.guide = !S.guide; LSs('ljk_guide', S.guide); drawGuide(); toast(S.guide ? 'Titik panduan aktif — cocokkan dengan sudut tabel' : 'Titik panduan dimatikan', 'info') };
 function run(src, guided) {
   if (S.mode === 'ai') return aiCapture(src);   // Mode Cerdas AI: foto 1-2 halaman, tanpa OpenCV
+  if (TPLS[S.tpl].free) return toast('Template Bebas hanya untuk Mode Cerdas AI — pilih mode ✨ di atas, atau ganti template ujian', 'warn');
   if (!S.cv) return toast('OpenCV masih dimuat, tunggu sebentar…', 'warn');
   $('#busy').classList.remove('hidden');
   setTimeout(() => {
@@ -400,6 +401,11 @@ const TPLS = {
     ]
   }
 };
+TPLS.bebas = {   // khusus Mode Cerdas AI: jenis & nomor soal sepenuhnya dari kunci (PG, PGK, B–S, B–S bertingkat)
+  id: 'bebas', short: 'Bebas', label: 'Bebas (khusus Mode Cerdas AI)', n: 0, orient: false, uraian: true, free: true, maxPG: 60, maxPGK: 60, maxBS: 60,
+  type: n => 'PG', names: [], legend: 'Jenis soal sesuai kunci (template Bebas)',
+  hint: 'Template Bebas hanya untuk Mode Cerdas AI — ganti mode di bagian atas halaman Scan.', guide: null, tables: []
+};
 TPLS.asas.tables[3].geo = { hdr: 1 / 6, row: 1 / 6, no: 1 / 3 };   // tabel B/S: 3 kolom sama lebar (NO | B | S)
 function cell(sp, r, c) {   // sp = spesifikasi tabel; r, c mulai dari 1 (di luar header & kolom No) -> pecahan 0..1
   const g = sp.geo;
@@ -469,6 +475,10 @@ function score(ans, ex) {
   ks.forEach(k => {
     const no = +k.Nomor_Soal, b = num(k.Bobot) || 1, a = (ans[no] && ans[no].sel) || [];
     const key = String(k.Kunci).split(',').map(s => s.trim().toUpperCase()).filter(Boolean); let p = 0, mx = b;
+    if (k.Tipe_Soal === 'BSM' || k.Tipe_Soal === 'BSF') {   // B–S bertingkat: butir dibandingkan menurut urutan
+      const hit = key.filter((x, i) => a[i] === x).length; mx = key.length * b; p = k.Tipe_Soal === 'BSM' ? hit * b : (hit === key.length ? mx : 0);   // BSM: tiap butir benar = bobot; BSF: semua benar baru dapat nilai
+      max += mx; r.BS += p; det[no] = { j: key.map((_, i) => a[i] || '?').join(','), k: key.join(','), s: +p.toFixed(2) }; return;
+    }
     if (k.Tipe_Soal === 'PGK') { p = a.filter(x => key.includes(x)).length * b; mx = key.length * b }   // PGK: bobot = poin per jawaban benar (kunci AC, bobot 1,5: AC = 3, AB = 1,5)
     else p = (a.length === 1 && key.length === 1 && a[0] === key[0]) ? b : 0;
     max += mx; r[k.Tipe_Soal] = (r[k.Tipe_Soal] || 0) + p; det[no] = { j: a.join(','), k: key.join(','), s: +p.toFixed(2) };
@@ -534,7 +544,7 @@ async function runAI() {
     let c1 = up(P.p1); if (S.aiCensor) c1 = cropTop(c1, 0.2);          // privasi: 20% atas hanya pada Halaman 1 (kop & identitas)
     const i1 = compressJpeg(c1, 1300, 0.82), i2 = P.p2 ? compressJpeg(up(P.p2), 1300, 0.82) : null, em = +(S.essayMax[S.exam] || 0);
     const payload = { action: 'ai_grade', id_ujian: S.exam, imagesBase64: i2 ? [i1.b64, i2.b64] : [i1.b64],
-      kunciJawaban: { soal: ks.map(k => ({ no: +k.Nomor_Soal, tipe: k.Tipe_Soal, kunci: String(k.Kunci), bobot: num(k.Bobot) || 1 })), uraian: { rubrik: (S.rubrik[S.exam] || '').trim(), maks: em } } };
+      kunciJawaban: { soal: ks.map(k => ({ no: +k.Nomor_Soal, tipe: k.Tipe_Soal, kunci: String(k.Kunci), bobot: num(k.Bobot) || 1, butir: /^BS[MF]$/.test(k.Tipe_Soal) ? String(k.Kunci).split(',').filter(Boolean).length : 1 })), uraian: { rubrik: (S.rubrik[S.exam] || '').trim(), maks: em } } };
     let j; try { j = await api({ method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload), signal: ctl.signal }) }
     catch (e) { throw new Error(ctl.signal.aborted ? 'AI terlalu lama merespons (>2,5 menit) — coba lagi' : e.message) }
     S.aiPend = null; aiStageDraw();
@@ -551,7 +561,7 @@ function rngNo(a) {   // [31,32,33,35] -> "31–33, 35"
 }
 function fillAiIdentity(res) {
   const id = res.identitas || {}, u = res.uraian || {}, em = +(S.essayMax[S.exam] || 0), dua = !!(S.cur && S.cur.bg2);
-  const kosong = Object.keys(S.cur.ans).map(Number).filter(n => !S.cur.ans[n].off && !S.cur.ans[n].sel.length).sort((a, b) => a - b);
+  const kosong = Object.keys(S.cur.ans).map(Number).filter(n => !S.cur.ans[n].off && !S.cur.ans[n].sel.some(Boolean)).sort((a, b) => a - b);
   $('#nama').value = id.nama || ''; $('#kelas').value = id.kelas || '';
   $('#nopes').value = id.nomor_peserta || ''; $('#nopes').oninput();   // bila ada di Master_Siswa, nama & kelas diisi dari master
   $('#essayIn').value = String(em > 0 ? Math.min(em, u.skor || 0) : (u.skor || 0));
@@ -582,6 +592,10 @@ function showAi(canvas, res, ks, canvas2) {
   const hasE = lay.some(b => (b.opsi || []).includes('E'));
   ks.forEach(k => {
     const no = +k.Nomor_Soal, type = k.Tipe_Soal, L = type === 'BS' ? ['B', 'S'] : (hasE ? ['A', 'B', 'C', 'D', 'E'] : ['A', 'B', 'C', 'D']), r = map[no];
+    if (type === 'BSM' || type === 'BSF') {   // B–S bertingkat: urutan butir dipertahankan ('' = tidak terbaca)
+      const kn = String(k.Kunci).split(',').filter(Boolean).length;
+      ans[no] = { sel: Array.from({ length: kn }, (_, i) => r && (r.sel[i] === 'B' || r.sel[i] === 'S') ? r.sel[i] : ''), doubt: !!(r && r.ragu), rt: [], type, L: ['B', 'S'], k: kn }; return;
+    }
     ans[no] = { sel: r ? r.sel.filter(x => L.includes(x)) : [], doubt: !!(r && r.ragu), rt: [], type, L };
   });
   S.cur = { src: canvas, quads: [], ans, bases: [], tpl: S.tpl, ai: res, uraian: true, auto: null, bg: canvas.toDataURL('image/jpeg', 0.82), bg2: canvas2 ? canvas2.toDataURL('image/jpeg', 0.82) : '', blocks: aiBlocks(lay, ks), az: { zoom: 1, page: 1, grid: true, sel: 0, edit: false, step: 8 } };
@@ -644,7 +658,7 @@ function renderAiOverlay() {
   L.onclick = e => {   // klik sel = tambah / ganti / batalkan jawaban (nonaktif saat mode Atur Grid)
     if (A.edit) return;
     const b = e.target.closest('button[data-b]'); if (!b) return;
-    const blk = C.blocks[+b.dataset.b], no = blk.no0 + +b.dataset.r, o = blk.opsi[+b.dataset.c], a = C.ans[no]; if (!a || a.off) return;
+    const blk = C.blocks[+b.dataset.b], no = blk.no0 + +b.dataset.r, o = blk.opsi[+b.dataset.c], a = C.ans[no]; if (!a || a.off || isBsm(a)) return;
     const i = a.sel.indexOf(o);
     if (a.type === 'PGK') { i >= 0 ? a.sel.splice(i, 1) : a.sel.push(o); a.sel.sort() } else a.sel = i >= 0 ? [] : [o];
     a.doubt = false; aiPaint(); recalc();
@@ -677,7 +691,7 @@ function aiPaint() {
   L.innerHTML = C.blocks.map((b, bi) => {
     const [y0, x0, y1, x1] = b.box; let cells = '';
     for (let r = 0; r < b.rows; r++) {
-      const a = C.ans[b.no0 + r], off = !a || a.off, dbt = !off && a.doubt;
+      const a = C.ans[b.no0 + r], off = !a || a.off || isBsm(a), dbt = !off && a.doubt;
       for (let c = 0; c < b.cols; c++) {
         const on = !off && a.sel.includes(b.opsi[c]);
         const bg = off ? 'rgba(100,116,139,.10)' : on ? (dbt ? 'rgba(245,158,11,.45)' : 'rgba(16,185,129,.35)') : dbt ? 'rgba(245,158,11,.16)' : 'transparent';
@@ -696,6 +710,18 @@ function viewPhoto() {   // foto LJK layar penuh (gulir untuk menggeser)
   o.innerHTML = `<button type="button" class="fixed top-3 right-3 z-10 bg-white/90 rounded-full px-4 py-2 text-sm font-bold">Tutup</button><img alt="Foto LJK" src="${S.cur.bg}" style="width:220%;max-width:none">`;
   o.querySelector('button').onclick = () => o.remove(); document.body.append(o);
 }
+function renderAiBsm() {   // B–S bertingkat: butir a, b, c… (tulisan tangan siswa) — ketuk B / S untuk koreksi
+  const C = S.cur, box = $('#tables'), nos = Object.keys(C.ans).map(Number).filter(n => isBsm(C.ans[n])).sort((a, b) => a - b); if (!nos.length) return;
+  const d = document.createElement('div'); d.id = 'aiBsm'; d.className = 'col-span-2 bg-white rounded-2xl shadow-sm p-3 mt-2 space-y-1.5';
+  const paint = () => {
+    d.innerHTML = `<div class="text-xs font-extrabold text-sky-600">BENAR–SALAH BERTINGKAT <span class="font-medium text-slate-400">· tulisan tangan siswa (a, b, c… berurutan)</span></div>`
+      + nos.map(n => { const a = C.ans[n];
+        return `<div class="flex items-center gap-2 flex-wrap rounded-xl px-2 py-1.5 ${a.doubt ? 'bg-amber-50 border border-amber-200' : 'bg-slate-50'}"><span class="w-8 text-xs font-bold text-slate-500 text-right">${n}</span>`
+          + a.sel.map((v, i) => `<span class="flex items-center gap-1"><span class="text-[10px] text-slate-400">${String.fromCharCode(97 + i)}</span>${['B', 'S'].map(l => `<button type="button" data-bn="${n}" data-bi="${i}" data-bl="${l}" class="w-8 h-8 rounded-lg text-xs font-bold ${v === l ? 'bg-emerald-500 text-white' : 'bg-white border border-slate-200 text-slate-500'}">${l}</button>`).join('')}</span>`).join('') + `</div>`; }).join('');
+  };
+  d.onclick = e => { const b = e.target.closest('button[data-bn]'); if (!b) return; const a = C.ans[+b.dataset.bn], i = +b.dataset.bi, l = b.dataset.bl; a.sel[i] = a.sel[i] === l ? '' : l; a.doubt = a.sel.some(x => !x); paint(); recalc() };
+  paint(); box.append(d);
+}
 function renderAiGrid() {
   const box = $('#tables'); box.innerHTML = '';
   // LJK tampil di belakang jawaban terdeteksi: foto jadi latar (dipudarkan), kartu & huruf di atasnya
@@ -703,6 +729,7 @@ function renderAiGrid() {
   box.style.backgroundImage = `linear-gradient(rgba(248,250,252,.72),rgba(248,250,252,.72)), url(${S.cur.bg})`; box.style.backgroundSize = '100% 100%'; box.style.backgroundRepeat = 'no-repeat';
   Object.keys(S.cur.ans).map(Number).sort((a, b) => a - b).forEach(no => {
     const a = S.cur.ans[no], row = document.createElement('div');
+    if (isBsm(a)) return;   // B–S bertingkat ditampilkan terpisah
     row.className = 'flex items-center gap-1 bg-white/80 backdrop-blur-[1px] rounded-xl border border-slate-200 px-1.5 py-1';
     row.innerHTML = `<span class="w-6 text-[11px] font-bold text-slate-500 text-right">${no}</span>` + a.L.map(l => {
       const on = a.sel.includes(l);
@@ -744,8 +771,8 @@ function drawPrev() {   // pratinjau foto: hanya area tabel, garis tipis + titik
 function renderTables() {
   const box = $('#tables'), T = TPLS[S.cur.tpl]; box.innerHTML = '';
   if (S.cur.ai) {   // Mode AI: foto asli + grid transparan (cadangan: daftar jawaban bila AI tak melaporkan letak tabel)
-    if (S.cur.blocks && S.cur.blocks.length) return renderAiOverlay();
-    box.className = 'grid grid-cols-2 gap-2'; return renderAiGrid()
+    if (S.cur.blocks && S.cur.blocks.length) renderAiOverlay(); else { box.className = 'grid grid-cols-2 gap-2'; renderAiGrid() }
+    return renderAiBsm();
   }
   box.className = 'grid grid-cols-2 gap-2'; box.onclick = null; box.style.backgroundImage = '';
   S.cur.bases.forEach((b, t) => {
@@ -789,7 +816,7 @@ function recalc() {
   $('#scd').textContent = r ? `PG ${r.PG} · PGK ${r.PGK} · B/S ${r.BS}` + (S.cur.uraian ? ` · Uraian ${es}` : '') : 'Kunci ujian belum dimuat';
   if (S.cur.uraian) $('#essayHint').textContent = em > 0 ? (essayRaw() > em ? `Melebihi maks ${em} — dihitung ${em}.` : `Maks ${em} — ikut dihitung ke nilai akhir.`) : 'Skor maks uraian belum diatur: skor dicatat saja (belum masuk nilai). Atur di Rekap → Skor Maks Essay.';
   const on = Object.values(S.cur.ans).filter(a => !a.off);
-  $('#dbt').textContent = `${on.filter(a => a.sel.length).length}/${on.length} soal terisi`;
+  $('#dbt').textContent = `${on.filter(a => a.sel.some(Boolean)).length}/${on.length} soal terisi`;
 }
 $('#essayIn').oninput = () => { if (S.cur) recalc() };
 $('#nopes').oninput = () => {
@@ -940,7 +967,10 @@ function fillExam() {
   fillTpl();
 }
 /* Template per ujian: pilihan guru, tersimpan di perangkat (bawaan ASAT) */
-const kunciTpl = () => null;   // ASAT & ASAS berjenis soal sama (1-20 PG, 21-40 PGK, 41-45 B/S): template murni pilihan guru
+const catT = t => (t === 'BSM' || t === 'BSF') ? 'BS' : t;   // B–S bertingkat dihitung sebagai kategori B–S
+const isBsm = a => !!a && (a.type === 'BSM' || a.type === 'BSF');
+const kunciTpl = ex => S.kunci.some(k => k.ID_Ujian === ex && (k.Tipe_Soal === 'BSM' || k.Tipe_Soal === 'BSF')) ? 'bebas' : null;   // B–S bertingkat hanya ada di template Bebas
+//   // ASAT & ASAS berjenis soal sama (1-20 PG, 21-40 PGK, 41-45 B/S): template murni pilihan guru
 const tplOf = ex => (ex && TPLS[S.tplMap[ex]] ? S.tplMap[ex] : ex && kunciTpl(ex)) || 'asat';
 function typeFn(ex) {   // jenis soal per nomor: dari Tipe_Soal kunci, cadangan aturan template
   const m = new Map(S.kunci.filter(k => k.ID_Ujian === ex).map(k => [+k.Nomor_Soal, k.Tipe_Soal])), T = TPLS[tplOf(ex)];
@@ -961,18 +991,19 @@ function renderKunci() {
   fillExam();
   const ks = S.kunci.filter(k => k.ID_Ujian === S.exam).sort((a, b) => a.Nomor_Soal - b.Nomor_Soal);
   const col = { PG: 'bg-indigo-50 text-indigo-700', PGK: 'bg-violet-50 text-violet-700', BS: 'bg-sky-50 text-sky-700' };
-  $('#kInfo').textContent = ks.length ? `${ks[0].Mata_Pelajaran} · ${ks.length} soal (PG ${ks.filter(k => k.Tipe_Soal === 'PG').length} · PGK ${ks.filter(k => k.Tipe_Soal === 'PGK').length} · B–S ${ks.filter(k => k.Tipe_Soal === 'BS').length}) · LJK ${TPLS[tplOf(S.exam)].short}${S.kPend[S.exam] ? ' · menunggu sinkron' : ''}` : 'Belum ada kunci. Tekan "+ Ujian Baru" untuk membuat, atau muat dari server di Pengaturan.';
+  $('#kInfo').textContent = ks.length ? `${ks[0].Mata_Pelajaran} · ${ks.length} soal (PG ${ks.filter(k => k.Tipe_Soal === 'PG').length} · PGK ${ks.filter(k => k.Tipe_Soal === 'PGK').length} · B–S ${ks.filter(k => catT(k.Tipe_Soal) === 'BS').length}) · LJK ${TPLS[tplOf(S.exam)].short}${S.kPend[S.exam] ? ' · menunggu sinkron' : ''}` : 'Belum ada kunci. Tekan "+ Ujian Baru" untuk membuat, atau muat dari server di Pengaturan.';
   $('#kEdit').disabled = $('#kDel').disabled = !S.exam;
-  $('#kGrid').innerHTML = ks.map(k => `<div class="rounded-xl py-2 text-center ${col[k.Tipe_Soal] || ''}"><div class="text-[10px] opacity-60">${esc(k.Nomor_Soal)}</div><div class="font-bold text-sm">${esc(k.Kunci)}</div></div>`).join('');
+  $('#kGrid').innerHTML = ks.map(k => `<div class="rounded-xl py-2 text-center ${col[catT(k.Tipe_Soal)] || ''}"><div class="text-[10px] opacity-60">${esc(k.Nomor_Soal)}</div><div class="font-bold text-sm">${esc(/^BS[MF]$/.test(k.Tipe_Soal) ? String(k.Kunci).replace(/,/g, '') : k.Kunci)}</div></div>`).join('');
 }
 /* ===== Rekap: tabel, Excel, PDF ===== */
+const MAXQ = 60;   // nomor soal maksimum (template bebas)
 const ALL = Array.from({ length: 45 }, (_, i) => i + 1);
 // Nomor soal yang punya kunci pada ujian itu (ujian boleh lebih sedikit dari kapasitas LJK)
 function numsOf(ex) {
-  const s = new Set(S.kunci.filter(k => k.ID_Ujian === ex).map(k => +k.Nomor_Soal).filter(n => n >= 1 && n <= 45));
+  const s = new Set(S.kunci.filter(k => k.ID_Ujian === ex).map(k => +k.Nomor_Soal).filter(n => n >= 1 && n <= MAXQ));
   return s.size ? [...s].sort((a, b) => a - b) : ALL;
 }
-function totOf(ex) { const t = { PG: 0, PGK: 0, BS: 0 }, ty = typeFn(ex); numsOf(ex).forEach(n => t[ty(n)]++); return t }
+function totOf(ex) { const t = { PG: 0, PGK: 0, BS: 0 }, ty = typeFn(ex); numsOf(ex).forEach(n => t[catT(ty(n))]++); return t }
 const frac = (r, t) => r.tot[t] ? `${r.ok[t].length}/${r.tot[t]}` : '–';
 const norm = s => String(s || '').split(',').map(t => t.trim()).filter(Boolean).sort().join(',');
 // Hitung ulang skor dari rincian jawaban + nilai essay (aturan PGK terbaru, skor maks essay). true bila ada yang berubah.
@@ -988,15 +1019,18 @@ function reconcile(h) {
 }
 function analyze(h) {
   const d = h.detail || {}, act = new Set(numsOf(h.id_ujian)), ans = [], st = [], ok = { PG: [], PGK: [], BS: [] }, part = [], ty = typeFn(h.id_ujian);
-  for (let n = 1; n <= 45; n++) {
+  for (let n = 1; n <= MAXQ; n++) {
     if (!act.has(n)) { ans.push(''); st.push('na'); continue }   // nomor di luar soal ujian ini
     const x = d[n] || { j: '', k: '' }, j = x.j || '', J = norm(j).split(',').filter(Boolean), K = norm(x.k).split(',').filter(Boolean);
     let s = 'kosong';
-    if (j) {
+    if (ty(n) === 'BSM' || ty(n) === 'BSF') {
+      const JJ = String(j).split(','), KK = String(x.k).split(','), hit = KK.filter((t, i) => JJ[i] === t).length;
+      s = JJ.every(t => !t || t === '?') ? 'kosong' : hit === KK.length ? 'benar' : (ty(n) === 'BSM' && hit) ? 'sebagian' : 'salah';
+    } else if (j) {
       if (ty(n) === 'PGK') { const hit = J.filter(t => K.includes(t)).length; s = hit && hit >= K.length ? 'benar' : hit ? 'sebagian' : 'salah' }
       else s = j === norm(x.k) ? 'benar' : 'salah';
     }
-    ans.push(j); st.push(s); if (s === 'benar') ok[ty(n)].push(n); if (s === 'sebagian') part.push(n);
+    ans.push(ty(n) === 'BSM' || ty(n) === 'BSF' ? String(j).replace(/,/g, '') : j); st.push(s); if (s === 'benar') ok[catT(ty(n))].push(n); if (s === 'sebagian') part.push(n);
   }
   return { h, nama: h.nama_siswa || '(tanpa nama)', no: String(h.nomor_peserta), kelas: h.kelas || '', nilai: h.total_nilai, ujian: h.id_ujian, ans, st, ok, part, tot: totOf(h.id_ujian) };
 }
@@ -1021,8 +1055,8 @@ function viewNums(R) {   // nomor yang ditampilkan = gabungan nomor berkunci dar
 }
 function kunciRow() {   // kunci (array 45, indeks n-1) bila rekap menampilkan satu ujian saja
   let ex = S.rExam; if (!ex || ex === '*') { const e = exams(); ex = e.length === 1 ? e[0] : ''; if (!ex || !S.hasil.every(h => h.id_ujian === ex)) return null }
-  const k = Array(45).fill('');
-  S.kunci.filter(x => x.ID_Ujian === ex).forEach(x => { const n = +x.Nomor_Soal; if (n >= 1 && n <= 45) k[n - 1] = String(x.Kunci) });
+  const k = Array(MAXQ).fill('');
+  S.kunci.filter(x => x.ID_Ujian === ex).forEach(x => { const n = +x.Nomor_Soal; if (n >= 1 && n <= MAXQ) k[n - 1] = String(x.Kunci) });
   return k.some(Boolean) ? k : null;
 }
 const ST_CLS = { benar: 'bg-emerald-50 text-emerald-700', salah: 'bg-rose-50 text-rose-600', sebagian: 'bg-amber-50 text-amber-600', kosong: 'text-slate-300', na: 'bg-slate-50' };
@@ -1055,7 +1089,7 @@ function renderRekap() {
     .map(([a, b]) => `<div class="bg-white rounded-2xl p-3 shadow-sm text-center"><div class="text-xs text-slate-500">${a}</div><div class="text-xl font-extrabold text-indigo-600">${b}</div></div>`).join('');
   if (!n) { $('#rList').innerHTML = '<p class="text-center text-slate-400 py-10">Belum ada hasil koreksi.</p>'; return icons() }
   const th = 'px-2 py-2 font-bold text-slate-500 whitespace-nowrap bg-slate-50', ks = kunciRow(), NU = viewNums(R), TV = typeFn(R[0].ujian), TC = { PG: 'text-indigo-500', PGK: 'text-violet-500', BS: 'text-sky-500' };
-  const nums = NU.map(n => `<th class="px-1 py-2 font-bold text-center w-7 min-w-[28px] bg-slate-50 ${TC[TV(n)]}">${n}</th>`).join('');
+  const nums = NU.map(n => `<th class="px-1 py-2 font-bold text-center w-7 min-w-[28px] bg-slate-50 ${TC[catT(TV(n))]}">${n}</th>`).join('');
   const keyRow = ks ? `<tr class="bg-indigo-50"><td class="px-2 py-2"></td><td class="px-2 py-2 font-extrabold text-indigo-700 sticky left-0 bg-indigo-50 z-10">KUNCI</td><td colspan="8" class="px-2 py-2 text-[10px] text-indigo-400">Kunci jawaban</td>
     ${NU.map(n => `<td class="px-0.5 py-1 text-center font-extrabold bg-indigo-100 text-indigo-700">${ks[n - 1] ? esc(ks[n - 1].replace(/,/g, '')) : '-'}</td>`).join('')}<td></td></tr>` : '';
   $('#rList').innerHTML = `<div class="overflow-x-auto rounded-2xl bg-white shadow-sm"><table class="text-xs border-collapse w-max min-w-full">
@@ -1145,11 +1179,109 @@ $('#rList').onclick = e => {
 };
 /* ===== Editor kunci jawaban (input langsung dari web) ===== */
 const EDL = n => n > 40 ? ['B', 'S'] : ['A', 'B', 'C', 'D'];
+/* ===== Template Bebas (khusus Mode Cerdas AI): bagian soal bebas + Benar–Salah bertingkat ===== */
+const FL = ['A', 'B', 'C', 'D', 'E'];
+const secCat = t => (t === 'BSM' || t === 'BSF' || t === 'BS') ? 'BS' : t;
+function freeInit(rows) {   // bagian soal dari kunci tersimpan (nomor berurutan & kategori sama = satu bagian)
+  const F = { sections: [], mode: 'BSM', kb: {} };
+  if (rows && rows.length) {
+    rows.slice().sort((a, b) => +a.Nomor_Soal - +b.Nomor_Soal).forEach(r => {
+      const n = +r.Nomor_Soal, c = secCat(r.Tipe_Soal), last = F.sections[F.sections.length - 1], k = c === 'BS' ? Math.max(1, String(r.Kunci).split(',').filter(Boolean).length) : 1;
+      if (r.Tipe_Soal === 'BSF') F.mode = 'BSF';
+      if (last && last.type === c && last.to === n - 1) { last.to = n; if (c === 'BS' && k !== last.k) F.kb[n] = k } else F.sections.push({ type: c, from: n, to: n, k });
+    });
+  } else F.sections.push({ type: 'PG', from: 1, to: 10, k: 1 });
+  return F;
+}
+const kbOf = n => { const F = S.ed.free, sc = F.sections.find(s => s.type === 'BS' && n >= s.from && n <= s.to); return sc ? (F.kb[n] || sc.k || 1) : 1 };
+const secOf = n => S.ed.free.sections.find(s => n >= s.from && n <= s.to);
+function renderFree() {
+  let el = $('#kFree');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'kFree'; el.className = 'bg-white rounded-2xl shadow-sm p-4 mt-3 space-y-2'; $('#kRows').insertAdjacentElement('beforebegin', el);
+    el.onchange = e => {
+      const t = e.target, F = S.ed.free; if (t.id === 'kFMode') { F.mode = t.value; return }
+      const i = +t.dataset.i, f = t.dataset.f, sc = F.sections[i]; if (!sc || !f) return;
+      if (f === 'type') { sc.type = t.value; sc.k = sc.type === 'BS' ? (sc.k || 1) : 1; F.kb = {}; S.ed.k = {}; renderFree(); return renderEd() }
+      sc[f] = Math.max(1, Math.min(f === 'k' ? 8 : MAXQ, Math.round(+t.value) || 1)); if (sc.to < sc.from) sc.to = sc.from; if (f === 'k') F.kb = {};
+      renderFree(); renderEd();
+    };
+    el.onclick = e => {
+      const F = S.ed.free, b = e.target.closest('[data-del],[data-add]'); if (!b) return;
+      if (b.dataset.add !== undefined) { const last = F.sections[F.sections.length - 1], from = last ? Math.min(MAXQ, last.to + 1) : 1; F.sections.push({ type: 'PG', from, to: Math.min(MAXQ, from + 4), k: 1 }) }
+      else F.sections.splice(+b.dataset.del, 1);
+      renderFree(); renderEd();
+    };
+  }
+  const F = S.ed.free, inp = 'inp text-xs';
+  el.classList.remove('hidden');
+  el.innerHTML = `<div class="text-xs font-extrabold text-slate-600">BAGIAN SOAL (TEMPLATE BEBAS)</div>
+    <p class="text-[11px] text-slate-400">Atur nomor &amp; jenis tiap bagian. Template ini khusus <b>Mode Cerdas AI</b> (tanpa tabel tetap). Untuk <b>Benar–Salah</b>, tiap nomor bisa punya beberapa butir (mis. no. 11 = 3 butir: <b>BSS</b>); siswa menjawab dengan tulisan tangan, mis. “BSS” atau “Benar-Salah-Salah”.</p>`
+    + F.sections.map((sc, i) => `<div class="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-slate-50">
+      <select data-i="${i}" data-f="type" class="${inp} w-28"><option value="PG" ${sc.type === 'PG' ? 'selected' : ''}>PG</option><option value="PGK" ${sc.type === 'PGK' ? 'selected' : ''}>PG Kompleks</option><option value="BS" ${sc.type === 'BS' ? 'selected' : ''}>Benar–Salah</option></select>
+      <span class="text-[11px] text-slate-500">no.</span><input data-i="${i}" data-f="from" type="number" min="1" max="${MAXQ}" inputmode="numeric" class="${inp} w-16" value="${sc.from}">
+      <span class="text-[11px] text-slate-500">s/d</span><input data-i="${i}" data-f="to" type="number" min="1" max="${MAXQ}" inputmode="numeric" class="${inp} w-16" value="${sc.to}">
+      ${sc.type === 'BS' ? `<span class="text-[11px] text-slate-500">butir/no.</span><input data-i="${i}" data-f="k" type="number" min="1" max="8" inputmode="numeric" class="${inp} w-14" value="${sc.k || 1}">` : ''}
+      <button type="button" data-del="${i}" class="ml-auto text-xs text-rose-500 px-2 py-1">Hapus</button></div>`).join('')
+    + `<button type="button" data-add class="btn bg-indigo-50 text-indigo-700 text-xs w-full py-2">+ Tambah bagian</button>
+    <div><label class="text-[11px] font-bold text-slate-500">PENILAIAN B–S BERTINGKAT (lebih dari 1 butir per nomor)</label>
+    <select id="kFMode" class="${inp} mt-1"><option value="BSM" ${F.mode === 'BSM' ? 'selected' : ''}>Per butir — tiap butir yang benar dapat poin</option><option value="BSF" ${F.mode === 'BSF' ? 'selected' : ''}>Penuh — semua butir harus benar, baru dapat nilai</option></select>
+    <p class="text-[11px] text-slate-400 mt-1">Contoh: bobot B–S <b>2</b> per butir, kunci <b>BSS</b>: jawab BSS = <b>6</b> · BSB = <b>4</b> (mode per butir); mode penuh: BSS = 6, BSB = 0.</p></div>`;
+}
+function renderEdFree() {
+  const F = S.ed.free, sec = (t, c, txt) => `<div class="text-xs font-extrabold ${c} mt-4 mb-1">${t} <span class="font-medium text-slate-400">${txt}</span></div>`; let h = '';
+  F.sections.forEach(sc => {
+    h += sc.type === 'PG' ? sec(`PILIHAN GANDA ${sc.from}–${sc.to}`, 'text-indigo-600', '· pilih 1 jawaban') : sc.type === 'PGK' ? sec(`PG KOMPLEKS ${sc.from}–${sc.to}`, 'text-violet-600', '· pilih semua jawaban benar') : sec(`BENAR–SALAH ${sc.from}–${sc.to}`, 'text-sky-600', '· tiap butir B atau S; jumlah butir per nomor bisa diubah − / +');
+    for (let n = sc.from; n <= sc.to; n++) {
+      if (sc.type === 'BS') {
+        const k = kbOf(n), key = S.ed.k[n] || [];
+        h += `<div class="mb-2 p-2 bg-white rounded-xl border border-slate-200"><div class="flex items-center gap-2"><span class="w-7 text-xs font-bold text-slate-400 text-right">${n}</span><span class="text-[11px] text-slate-500">butir</span>
+          <button type="button" data-kbm="${n}" data-d="-1" class="kb" style="min-width:34px;height:34px">−</button><b class="w-4 text-center">${k}</b><button type="button" data-kbm="${n}" data-d="1" class="kb" style="min-width:34px;height:34px">+</button></div>
+          <div class="flex flex-wrap gap-x-3 gap-y-1.5 mt-1.5 pl-9">${Array.from({ length: k }, (_, i) => `<span class="flex items-center gap-1"><span class="text-[10px] text-slate-400">${String.fromCharCode(97 + i)}</span>${['B', 'S'].map(l => `<button type="button" data-kbs="${n}" data-i="${i}" data-l="${l}" class="kb ${key[i] === l ? 'on' : ''}" style="min-width:34px;height:34px">${l}</button>`).join('')}</span>`).join('')}</div></div>`;
+      } else h += `<div class="flex items-center gap-2 mb-1.5"><span class="w-7 text-xs font-bold text-slate-400 text-right">${n}</span>${FL.map(l => `<button type="button" data-k="${n}" data-l="${l}" class="kb ${(S.ed.k[n] || []).includes(l) ? 'on' : ''}" style="min-width:40px">${l}</button>`).join('')}</div>`;
+    }
+  });
+  $('#kRows').innerHTML = h || '<p class="text-center text-slate-400 py-6 text-sm">Tambah minimal satu bagian soal.</p>';
+}
+function freeRowClick(e) {
+  const F = S.ed.free; let b = e.target.closest('[data-kbs]');
+  if (b) { const n = +b.dataset.kbs, i = +b.dataset.i, l = b.dataset.l, k = kbOf(n), cur = (S.ed.k[n] || []).slice(0, k); while (cur.length < k) cur.push(''); cur[i] = cur[i] === l ? '' : l; S.ed.k[n] = cur; return renderEd() }
+  b = e.target.closest('[data-kbm]');
+  if (b) { const n = +b.dataset.kbm, k = Math.max(1, Math.min(8, kbOf(n) + +b.dataset.d)), cur = (S.ed.k[n] || []).slice(0, k); F.kb[n] = k; while (cur.length < k) cur.push(''); S.ed.k[n] = cur; return renderEd() }
+  b = e.target.closest('.kb[data-k]');
+  if (b) { const n = +b.dataset.k, l = b.dataset.l, cur = S.ed.k[n] || [], i = cur.indexOf(l), sc = secOf(n);
+    if (sc && sc.type === 'PGK') { i >= 0 ? cur.splice(i, 1) : cur.push(l); cur.sort(); S.ed.k[n] = cur } else S.ed.k[n] = i >= 0 ? [] : [l];
+    renderEd() }
+}
+function saveFree() {
+  const id = $('#kId').value.trim(), mapel = $('#kMapel').value.trim(), F = S.ed.free;
+  if (!id || !mapel) return toast('Isi ID Ujian dan Mata Pelajaran', 'warn');
+  if (S.ed.isNew && exams().includes(id)) return toast('ID Ujian sudah ada — pilih ujiannya lalu tekan Ubah Kunci', 'warn');
+  if (!F.sections.length) return toast('Tambah minimal satu bagian soal', 'warn');
+  const used = {}, rows = [], miss = [], bpg = posNum($('#kBPG').value), bpgk = posNum($('#kBPGK').value), bbs = posNum($('#kBBS').value);
+  for (const sc of F.sections) {
+    if (sc.from > sc.to) return toast(`Bagian no. ${sc.from}–${sc.to}: nomor awal lebih besar dari akhir`, 'warn');
+    for (let n = sc.from; n <= sc.to; n++) {
+      if (used[n]) return toast(`Nomor ${n} dipakai dua bagian — rapikan rentang nomor`, 'warn'); used[n] = 1;
+      const raw = S.ed.k[n] || []; let key, tipe, bobot;
+      if (sc.type === 'BS') { const k = kbOf(n); key = raw.slice(0, k); while (key.length < k) key.push(''); if (key.some(x => !x)) miss.push(n); tipe = k === 1 ? 'BS' : F.mode; bobot = bbs }
+      else { key = raw.slice(); if (!key.length) miss.push(n); tipe = sc.type; bobot = sc.type === 'PG' ? bpg : bpgk }
+      rows.push({ ID_Ujian: id, Mata_Pelajaran: mapel, Nomor_Soal: String(n), Tipe_Soal: tipe, Kunci: key.join(','), Bobot: String(bobot) });
+    }
+  }
+  if (miss.length) return toast('Kunci belum lengkap: no. ' + miss.slice(0, 8).join(', ') + (miss.length > 8 ? ` (+${miss.length - 8})` : ''), 'warn');
+  S.kunci = S.kunci.filter(k => k.ID_Ujian !== id).concat(rows); S.exam = id; S.tplMap[id] = 'bebas'; S.tpl = 'bebas'; S.kPend[id] = 'save'; save();
+  $('#kEd').classList.add('translate-y-full'); fillExam(); renderKunci(); toast(`Kunci disimpan (${rows.length} soal)`); pushKunci();
+}
+
 const TL = () => TPLS[(S.ed && S.ed.tpl) || S.tpl];
 const edN = () => { const T = TL(), c = (id, mx) => Math.max(0, Math.min(mx, Math.floor(+$(id).value) || 0)); return { PG: c('#kNPG', T.maxPG), PGK: c('#kNPGK', T.maxPGK), BS: c('#kNBS', T.maxBS) } };
 const edIn = (n, N) => n <= 20 ? n <= N.PG : n <= 40 ? n - 20 <= N.PGK : n - 40 <= N.BS;
 function edUI() {   // sesuaikan editor dengan template (ASAS tidak punya PG Kompleks)
-  const T = TL(), asas = false;   // ASAT & ASAS sama-sama punya PGK
+  const T = TL(), asas = false, free = !!T.free;   // ASAT & ASAS sama-sama punya PGK
+  [$('#kNw'), $('#kNote'), $('#kqGo').parentElement, $('#kBw').nextElementSibling].forEach(el => el && el.classList.toggle('hidden', free));
+  if (free) { if (!S.ed.free) S.ed.free = freeInit(null); renderFree() } else { const f = $('#kFree'); if (f) f.classList.add('hidden') }
+  const lb = $('#kBBS').previousElementSibling; if (lb) lb.innerHTML = free ? 'BOBOT B–S<br>/ butir' : 'BOBOT B–S<br>/ soal';
   $('#kTpl').value = T.id; $('#kTpl').disabled = !S.ed.isNew;
   ['#kBPGKw', '#kNPGKw', '#kqPGK'].forEach(s => $(s).classList.toggle('hidden', asas));
   ['#kBw', '#kNw'].forEach(s => { $(s).classList.toggle('grid-cols-2', asas); $(s).classList.toggle('grid-cols-3', !asas) });
@@ -1158,14 +1290,14 @@ function edUI() {   // sesuaikan editor dengan template (ASAS tidak punya PG Kom
   $('#kNote').textContent = 'Maks. PG 20, PGK 20, B–S 5 (kapasitas LJK). Soal dihitung dari awal tiap bagian: PG mulai no. 1, PGK no. 21, B–S no. 41.'+(T.uraian ? ' Uraian Singkat dinilai manual saat verifikasi scan.' : '')+' Nilai akhir = total poin ÷ poin maksimal × 100.';
 }
 $('#kTpl').onchange = () => {   // hanya ujian baru yang boleh ganti template
-  if (!S.ed || !S.ed.isNew) return; S.ed.tpl = $('#kTpl').value; S.ed.k = {}; $('#kNPG').value = 20; $('#kNPGK').value = 20; $('#kNBS').value = 5; edUI(); renderEd();
+  if (!S.ed || !S.ed.isNew) return; S.ed.tpl = $('#kTpl').value; S.ed.k = {}; S.ed.free = TPLS[S.ed.tpl].free ? freeInit(null) : null; $('#kNPG').value = 20; $('#kNPGK').value = 20; $('#kNBS').value = 5; edUI(); renderEd();
 };   // nomor ikut ujian ini?
 function openEd(id) {
   const rows = id ? S.kunci.filter(k => k.ID_Ujian === id) : [], k = {};
   rows.forEach(r => { k[+r.Nomor_Soal] = String(r.Kunci).split(',').map(s => s.trim().toUpperCase()).filter(Boolean) });
-  S.ed = { isNew: !id, k, tpl: id ? tplOf(id) : S.tpl }; edUI();
+  S.ed = { isNew: !id, k, tpl: id ? tplOf(id) : S.tpl }; if (TPLS[S.ed.tpl].free) S.ed.free = freeInit(rows); edUI();
   $('#kId').value = id || ''; $('#kId').disabled = !!id; $('#kMapel').value = rows[0] ? rows[0].Mata_Pelajaran : '';
-  const bp = rows.find(r => r.Tipe_Soal === 'PG'), bb = rows.find(r => r.Tipe_Soal === 'BS');
+  const bp = rows.find(r => r.Tipe_Soal === 'PG'), bb = rows.find(r => /^BS/.test(r.Tipe_Soal));
   const bk = rows.find(r => r.Tipe_Soal === 'PGK') || rows.find(r => +r.Nomor_Soal >= 21 && +r.Nomor_Soal <= 40);
   $('#kBPG').value = bp ? posNum(bp.Bobot) : 1; $('#kBPGK').value = bk ? posNum(bk.Bobot) : 1; $('#kBBS').value = bb ? posNum(bb.Bobot) : 1;
   const nm = r => +r.Nomor_Soal, mx = (lo, hi, off) => Math.max(0, ...rows.filter(r => nm(r) >= lo && nm(r) <= hi).map(r => nm(r) - off));   // jumlah soal dihitung dari NOMOR (kunci lama bisa bertipe PG untuk no. 21-40)
@@ -1175,6 +1307,7 @@ function openEd(id) {
   renderEd(); $('#kEd').classList.remove('translate-y-full'); icons();
 }
 function renderEd() {
+  if (TL().free) return renderEdFree();
   const N = edN(), sec = (t, c, txt) => `<div class="text-xs font-extrabold ${c} mt-4 mb-1">${t} <span class="font-medium text-slate-400">${txt}</span></div>`;
   let h = '';
   for (let n = 1; n <= 45; n++) {
@@ -1188,6 +1321,7 @@ function renderEd() {
 }
 ['#kNPG', '#kNPGK', '#kNBS'].forEach(i => $(i).oninput = renderEd);
 $('#kRows').onclick = e => {
+  if (TL().free) return freeRowClick(e);
   const b = e.target.closest('.kb'); if (!b) return;
   const n = +b.dataset.k, l = b.dataset.l, cur = S.ed.k[n] || [], i = cur.indexOf(l);
   if (TL().type(n) === 'PGK') { i >= 0 ? cur.splice(i, 1) : cur.push(l); cur.sort(); S.ed.k[n] = cur; b.classList.toggle('on', i < 0) }   // PGK: boleh >1
@@ -1200,6 +1334,7 @@ $('#kqGo').onclick = () => {   // isi cepat: PG "ABCD...", PGK "AC BD AB ..." (p
   renderEd(); toast(`Terisi: ${pg.length} PG, ${pk.length} PGK, ${bs.length} B/S`, 'info');
 };
 $('#kSave').onclick = () => {
+  if (TL().free) return saveFree();
   const id = $('#kId').value.trim(), mapel = $('#kMapel').value.trim(), N = edN();
   if (!id || !mapel) return toast('Isi ID Ujian dan Mata Pelajaran', 'warn');
   if (S.ed.isNew && exams().includes(id)) return toast('ID Ujian sudah ada — pilih ujiannya lalu tekan Ubah Kunci', 'warn');
