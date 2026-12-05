@@ -725,23 +725,60 @@ function renderAiBsm() {   // B–S bertingkat: butir a, b, c… (tulisan tangan
 function renderAiGrid() {
   const box = $('#tables'); box.innerHTML = '';
   // LJK tampil di belakang jawaban terdeteksi: foto jadi latar (dipudarkan), kartu & huruf di atasnya
-  box.className = 'grid grid-cols-2 gap-1.5 p-2 rounded-2xl border border-slate-200';
+  box.className = 'rounded-2xl border border-slate-200 p-2';
   box.style.backgroundImage = `linear-gradient(rgba(248,250,252,.72),rgba(248,250,252,.72)), url(${S.cur.bg})`; box.style.backgroundSize = '100% 100%'; box.style.backgroundRepeat = 'no-repeat';
-  Object.keys(S.cur.ans).map(Number).sort((a, b) => a - b).forEach(no => {
+  const nos = Object.keys(S.cur.ans).map(Number).sort((a, b) => a - b).filter(n => !isBsm(S.cur.ans[n]));   // B–S bertingkat ditampilkan terpisah
+  const list = document.createElement('div'); list.className = 'grid grid-cols-2 gap-x-1.5 gap-y-1.5';
+  list.style.gridAutoFlow = 'column'; list.style.gridTemplateRows = `repeat(${Math.max(1, Math.ceil(nos.length / 2))}, auto)`;   // urut NOMOR KE BAWAH: kolom kiri 1…n/2, kolom kanan sisanya
+  nos.forEach(no => {
     const a = S.cur.ans[no], row = document.createElement('div');
-    if (isBsm(a)) return;   // B–S bertingkat ditampilkan terpisah
     row.className = 'flex items-center gap-1 bg-white/80 backdrop-blur-[1px] rounded-xl border border-slate-200 px-1.5 py-1';
     row.innerHTML = `<span class="w-6 text-[11px] font-bold text-slate-500 text-right">${no}</span>` + a.L.map(l => {
       const on = a.sel.includes(l);
       return `<button type="button" data-no="${no}" data-l="${l}" class="w-7 h-7 rounded-lg text-xs font-bold ${on ? 'bg-emerald-500 text-white' : a.doubt && !a.sel.length ? 'bg-amber-100 text-amber-700' : 'bg-white/90 text-slate-500 border border-slate-200'}">${l}</button>`;
     }).join('');
-    box.append(row);
+    list.append(row);
   });
+  box.append(list);
   box.onclick = e => {
     const b = e.target.closest('button[data-no]'); if (!b) return; const a = S.cur.ans[+b.dataset.no], l = b.dataset.l, i = a.sel.indexOf(l);
     if (a.type === 'PGK') { i >= 0 ? a.sel.splice(i, 1) : a.sel.push(l); a.sel.sort() } else a.sel = i >= 0 ? [] : [l];
     a.doubt = false; renderAiGrid(); recalc();
   };
+}
+function upsertSiswaLocal(no, nama, kelas) {   // peserta yang diinput saat scan ikut masuk Master_Siswa (server: lewat penyimpanan hasil)
+  no = String(no || '').trim(); nama = String(nama || '').trim(); kelas = String(kelas || '').trim(); if (!no || !nama) return;
+  const m = S.siswa.find(x => String(x.Nomor_Peserta).trim() === no);
+  if (m) { if (m.Nama_Siswa !== nama || (kelas && m.Kelas !== kelas)) { m.Nama_Siswa = nama; if (kelas) m.Kelas = kelas } }
+  else S.siswa.push({ Nomor_Peserta: no, Nama_Siswa: nama, Kelas: kelas, _local: true });
+}
+/* Hasil AI untuk siswa yang SUDAH punya hasil (ujian & nomor peserta sama): hanya skor uraian yang digabungkan */
+function aiMergeUI() {
+  const C = S.cur; if (!C || !C.ai) return;
+  const no = $('#nopes').value.trim(), pv = no ? S.hasil.find(h => h.id_ujian === S.exam && h.nomor_peserta === no) : null;
+  C.merge = pv || null; if (!pv) C.mergeFull = false;
+  let b = $('#aiMergeBox');
+  if (!b) { b = document.createElement('div'); b.id = 'aiMergeBox'; $('#tables').insertAdjacentElement('beforebegin', b); b.onchange = e => { if (e.target.id === 'aiMergeFull') { S.cur.mergeFull = e.target.checked; aiMergeUI(); recalc() } } }
+  b.className = pv ? 'bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl p-3 text-xs leading-relaxed' : 'hidden';
+  if (pv) b.innerHTML = `<b>✔ Hasil siswa ini sudah ada</b> (${esc(pv.nama_siswa || no)} · PG ${pv.skor_pg} · PGK ${pv.skor_pgk} · B/S ${pv.skor_bs} · nilai ${pv.total_nilai}).<br><b>Skor uraian dari AI digabungkan</b> ke hasil tersebut; jawaban pilihan ganda sebelumnya tidak diubah.`
+    + `<label class="flex items-center gap-2 mt-2 font-semibold"><input id="aiMergeFull" type="checkbox" ${C.mergeFull ? 'checked' : ''}>Timpa juga jawaban PG/PGK/B–S dengan hasil baca AI</label>`;
+  $('#tables').classList.toggle('hidden', !!(pv && !C.mergeFull));
+  const sv = $('#btnSave'); if (sv && sv.lastChild && sv.lastChild.nodeType === 3) sv.lastChild.textContent = pv && !C.mergeFull ? 'Gabungkan Uraian & Kirim ke Sheets' : 'Simpan Hasil & Kirim ke Sheets';
+}
+function mergeCalc(h, es, em) {   // nilai gabungan = skor objektif lama + skor uraian baru (aman bila detail per soal tidak ada)
+  if (h.detail && Object.keys(h.detail).length) { const h2 = Object.assign({}, h, { essay: es, maks_essay: em }); reconcile(h2); return h2 }
+  const r0 = score({}, h.id_ujian), obj = (+h.skor_pg || 0) + (+h.skor_pgk || 0) + (+h.skor_bs || 0), mx = r0 ? r0.max : 0;
+  return Object.assign({}, h, { essay: es, maks_essay: em, total_nilai: mx ? +((em > 0 ? (obj + es) / (mx + em) : obj / mx) * 100).toFixed(2) : h.total_nilai });
+}
+function saveMerge(no) {   // gabungkan skor uraian ke hasil yang sudah ada (detail PG/PGK/B–S tetap)
+  const h = S.hasil.find(x => x.id_ujian === S.exam && x.nomor_peserta === no); if (!h) return toast('Hasil siswa tidak ditemukan', 'err');
+  const em = +(S.essayMax[S.exam] || 0), es = essayVal(), nm = $('#nama').value.trim(), kl = $('#kelas').value.trim();
+  h.essay = es; h.maks_essay = em; if (nm) h.nama_siswa = nm; if (kl) h.kelas = kl;
+  const h2 = mergeCalc(h, es, em); ['skor_pg', 'skor_pgk', 'skor_bs', 'total_nilai', 'detail'].forEach(k => { if (h2[k] !== undefined) h[k] = h2[k] });   // total = hasil lama + skor uraian
+  h.synced = false; h.timestamp = new Date().toISOString();
+  upsertSiswaLocal(no, h.nama_siswa, h.kelas); save(); closeSheet(); status();
+  toast(`Skor uraian ${es} digabungkan ke hasil ${h.nama_siswa || no} (nilai ${h.total_nilai})`);
+  if (!S.url) toast('Atur URL Web App agar bisa terkirim', 'warn'); else if (!navigator.onLine) toast('Offline — tersimpan di perangkat, terkirim otomatis saat online', 'warn'); else sync(true);
 }
 
 /* ===== Panel Verifikasi ===== */
@@ -750,6 +787,7 @@ function openSheet(keep) {
   if (!keep) { ['#nopes', '#nama', '#kelas'].forEach(i => $(i).value = ''); $('#lookup').textContent = ''; $('#essayIn').value = '0' }   // 'keep': proses ulang dari editor sudut, isian guru dipertahankan
   $('#essayBox').classList.toggle('hidden', !S.cur.uraian); $('#btnMan').classList.toggle('hidden', !!(S.cur.ai && !S.cur.quads.length));
   const nt = $('#aiNote'); if (nt && !S.cur.ai) nt.classList.add('hidden');
+  const mb = $('#aiMergeBox'); if (mb) mb.classList.add('hidden'); $('#tables').classList.remove('hidden');   // sisa mode gabung dari scan AI sebelumnya
   const pb = $('#prevBox'); if (pb) pb.classList.toggle('hidden', !!S.cur.ai);   // mode AI: foto sudah ada di panel grid
   const sv = $('#btnSave'); if (sv && sv.lastChild && sv.lastChild.nodeType === 3) sv.lastChild.textContent = S.cur.ai ? 'Simpan Hasil & Kirim ke Sheets' : 'Simpan';
   drawPrev(); recalc(); $('#sheet').classList.remove('translate-y-full'); icons();
@@ -809,6 +847,12 @@ const essayRaw = () => Math.max(0, num($('#essayIn').value) || 0);
 const essayVal = () => { const em = +(S.essayMax[S.exam] || 0), v = essayRaw(); return em > 0 ? Math.min(v, em) : v };
 function recalc() {
   const T = TPLS[S.cur.tpl], r = S.cur.score = score(S.cur.ans, S.exam), em = +(S.essayMax[S.exam] || 0), es = S.cur.uraian ? essayVal() : 0;
+  if (S.cur.merge && !S.cur.mergeFull) {   // mode gabung: nilai = hasil lama + skor uraian baru
+    const h2 = mergeCalc(S.cur.merge, es, em);
+    S.cur.total = h2.total_nilai; $('#sc').textContent = (+h2.total_nilai).toFixed(1); $('#scd').textContent = `PG ${h2.skor_pg} · PGK ${h2.skor_pgk} · B/S ${h2.skor_bs} · Uraian ${es} (gabungan)`;
+    if (S.cur.uraian) $('#essayHint').textContent = em > 0 ? (essayRaw() > em ? `Melebihi maks ${em} — dihitung ${em}.` : `Maks ${em} — digabungkan ke nilai akhir.`) : 'Skor maks uraian belum diatur: skor dicatat saja. Atur di Rekap → Skor Maks Essay.';
+    return;
+  }
   let tot = r ? r.total : 0;
   if (r && S.cur.uraian && em > 0) tot = (r.PG + r.PGK + r.BS + es) / (r.max + em) * 100;   // sama dengan reconcile() di rekap
   S.cur.total = tot;
@@ -828,11 +872,13 @@ $('#nopes').oninput = () => {
     const pv = S.hasil.find(h => h.id_ujian === S.exam && h.nomor_peserta === v);
     if (pv && pv.essay != null && essayRaw() === 0) { $('#essayIn').value = String(pv.essay); recalc() }
   }
+  if (S.cur && S.cur.ai) { aiMergeUI(); recalc() }   // siswa sudah punya hasil -> mode gabung uraian
 };
 $('#btnClose').onclick = closeSheet;
 $('#prev').onclick = $('#btnMan').onclick = () => { if (S.cur.ai && !S.cur.quads.length) return viewPhoto(); closeSheet(); openEditor(S.cur.src, S.cur.quads, { fromSheet: true, auto: S.cur.auto }) };
 $('#btnSave').onclick = () => {
   const no = $('#nopes').value.trim(); if (!no) return toast('Isi Nomor Peserta dulu', 'warn');
+  if (S.cur.ai && S.cur.merge && !S.cur.mergeFull) return saveMerge(no);   // hasil sudah ada: hanya skor uraian yang digabungkan
   const r = S.cur.score; if (!r) return toast('Kunci jawaban ujian ini belum ada', 'err');
   const T = TPLS[S.cur.tpl], em = +(S.essayMax[S.exam] || 0), es = S.cur.uraian ? essayVal() : null;
   const tot = (S.cur.uraian && em > 0) ? (r.PG + r.PGK + r.BS + es) / (r.max + em) * 100 : r.total;
@@ -840,6 +886,7 @@ $('#btnSave').onclick = () => {
   const prev = S.hasil.find(h => h.id_ujian === it.id_ujian && h.nomor_peserta === no); if (prev && es === null) it.essay = prev.essay ?? null;
   S.hasil = S.hasil.filter(h => !(h.id_ujian === it.id_ujian && h.nomor_peserta === no)); S.hasil.push(it);
   S.hDel = S.hDel.filter(k => k !== it.id_ujian + '|' + no);
+  upsertSiswaLocal(no, it.nama_siswa, it.kelas);   // peserta baru / data yang diubah masuk Master_Siswa
   save(); closeSheet(); status();
   if (!S.url) toast('Tersimpan di perangkat — atur URL Web App agar bisa terkirim', 'warn');
   else if (!navigator.onLine) toast('Offline — tersimpan di perangkat, akan terkirim otomatis saat online', 'warn');
@@ -1397,7 +1444,7 @@ async function pull(silent) {
   await pushKunci(); await pushHDel();
   try {
     const j = await api();
-    S.siswa = j.siswa; S.kunci = j.kunci.filter(k => !S.kPend[k.ID_Ujian]).concat(S.kunci.filter(k => S.kPend[k.ID_Ujian] === 'save')); if (!exams().includes(S.exam)) S.exam = exams()[0] || '';
+    S.siswa = j.siswa.concat(S.siswa.filter(x => x._local && !j.siswa.some(y => String(y.Nomor_Peserta).trim() === String(x.Nomor_Peserta).trim()))); S.kunci = j.kunci.filter(k => !S.kPend[k.ID_Ujian]).concat(S.kunci.filter(k => S.kPend[k.ID_Ujian] === 'save')); if (!exams().includes(S.exam)) S.exam = exams()[0] || '';
     mergeHasil(j.hasil || []); S.lastPull = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     save(); status(); fillExam(); renderKunci();
     if (!$('[data-sec="rekap"]').classList.contains('hidden')) renderRekap();
